@@ -1,0 +1,971 @@
+/**
+ * PET HEALTH RECORD · Data schema v1 (8 Dec 2026)
+ * Dependencies: dexie (>=4), zod (v3)
+ *
+ * Conventions
+ *  - Every record: id (UUID), createdAt, updatedAt (UTC, toISOString()),
+ *    deletedAt (null | timestamp → soft delete, required to merge between phones).
+ *  - Dates without time: 'YYYY-MM-DD'. Amounts in integer euro cents.
+ *    Main food in grams; supplements in any unit.
+ *  - Derived values (costs, body-mark status, ongoing treatments, out-of-range results,
+ *    latest date of a variant…) are computed when displayed, never stored.
+ *  - All identifiers and stored values are in English. The interface is translated
+ *    (Spanish by default, English); data never stores translated text.
+ *  - TypeScript types are inferred from the Zod schemas (single source of truth).
+ *
+ * Scope
+ *  - v1: pets, weight, reminders, medical history, diet, health logs (incl. lumps and
+ *    wounds), pet sitting, export / import / merge, languages.
+ *  - v2 (already in the schema to avoid migrations later): costs and insurance, lab tests.
+ */
+import Dexie, { type Table } from 'dexie';
+import { z } from 'zod';
+
+export const APP_ID = 'pet-health-record';
+export const SCHEMA_VERSION = 1;
+
+/* ───────────────────────── Primitives ───────────────────────── */
+const uuid = z.string().uuid();
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid date');
+const timestamp = z.string().datetime();
+const cents = z.number().int().nonnegative();
+const percent = z.number().min(0).max(100);
+const text = z.string().default('');
+const base = { id: uuid, createdAt: timestamp, updatedAt: timestamp, deletedAt: timestamp.nullable() };
+
+/* ───────────────────────── Pets and weight ───────────────────────── */
+export const Pet = z
+  .object({
+    ...base,
+    name: z.string().min(1),
+    species: z.enum(['cat', 'dog']),
+    breed: text,
+    sex: z.enum(['male', 'female']),
+    neutered: z.boolean(),
+    birthDate: date.nullable(),
+    microchip: z.string().nullable(),
+    allergies: text,
+    chronicMedication: text,
+    theme: z.string().min(1), // key of the fixed colour palette, e.g. 'dog1'
+    mealsPerDay: z.number().int().min(1).max(6), // used by the diet calendar
+    order: z.number().int(),
+    archived: z.boolean(),
+  })
+  .strict();
+
+export const WeightEntry = z
+  .object({ ...base, petId: uuid, date, kg: z.number().positive(), note: text })
+  .strict();
+
+/* ───────────────────────── Reminders ─────────────────────────
+ * On completion, next date = ACTUAL date + interval: being N days late (or early)
+ * shifts the whole series by N days.
+ */
+export const REMINDER_TYPES = ['vaccine', 'antiparasitic', 'food', 'fecal_test', 'checkup', 'lab_test', 'other'] as const;
+
+export const Reminder = z
+  .object({
+    ...base,
+    petId: uuid,
+    groupId: uuid.nullable(), // links the records created together for several pets
+    type: z.enum(REMINDER_TYPES),
+    customType: text, // required when type = 'other'; filters list the types already in use
+    name: z.string().min(1), // e.g. "Rabies vaccine", "Kibble Z (12 kg bag)"
+    notes: text,
+    nextDate: date,
+    repeat: z
+      .object({ every: z.number().int().positive(), unit: z.enum(['days', 'weeks', 'months', 'years']) })
+      .nullable(), // null = once only
+    active: z.boolean(),
+  })
+  .strict();
+
+export const Completion = z
+  .object({ ...base, reminderId: uuid, date, scheduledDate: date, note: text })
+  .strict();
+
+/* ───────────────────────── Medical history ─────────────────────────
+ * A multi-day treatment is an entry with `endDate` and `dosage`.
+ * "Ongoing" = date <= today <= endDate (derived).
+ */
+export const HistoryEntry = z
+  .object({
+    ...base,
+    petId: uuid,
+    date, // milestone date or treatment start
+    endDate: date.nullable(),
+    type: z.enum(['consultation', 'diagnosis', 'treatment', 'vaccine', 'test', 'surgery', 'other']),
+    title: z.string().min(1),
+    dosage: text, // e.g. "250 mg every 12 h"
+    description: text,
+    clinic: text,
+    relevant: z.boolean(), // included in the short summary
+  })
+  .strict();
+
+/* ───────────────────────── Diet ─────────────────────────
+ * Variant = a mix of foods with its grams per meal (active or inactive).
+ * What each meal was is defined by SEGMENTS: "from day D, meal M, variant V,
+ * for N meals (or until a later change)". A more recent segment overlays older ones;
+ * when an N-meal segment ends, the previous one applies again.
+ */
+export const DietVariant = z
+  .object({
+    ...base,
+    petId: uuid,
+    name: z.string().min(1),
+    gramsPerMeal: z.number().positive(),
+    active: z.boolean(),
+  })
+  .strict();
+
+export const VariantFood = z
+  .object({
+    ...base,
+    variantId: uuid,
+    product: z.string().min(1),
+    percent, // the foods of a variant add up to 100
+    packagePrice: cents,
+    packageSizeG: z.number().positive(),
+  })
+  .strict();
+
+export const DIET_CHANGES = ['other_food', 'smaller_amount', 'split_in_3', 'easy_digest'] as const;
+
+export const DietSegment = z
+  .object({
+    ...base,
+    petId: uuid,
+    fromDate: date,
+    fromMeal: z.number().int().min(1), // 1 = first meal of the day
+    meals: z.number().int().positive().nullable(), // null = until the next change
+    variantId: uuid.nullable(), // null only when change = 'other_food'
+    change: z.enum(DIET_CHANGES).nullable(),
+    note: text,
+  })
+  .strict();
+
+/**
+ * Supplement = a product (like a variant: active or inactive).
+ * Dosages = periods with their dose; a supplement's history is its list of dosages.
+ * Changing the dosage closes the current one (toDate = previous day) and opens a new one.
+ */
+export const Supplement = z
+  .object({
+    ...base,
+    petId: uuid,
+    product: z.string().min(1),
+    unit: z.string().min(1), // capsule, tablet, ml, sachet…
+    unitsPerPackage: z.number().positive(), // same unit as the dose
+    packagePrice: cents,
+    active: z.boolean(),
+  })
+  .strict();
+
+export const SupplementDosage = z
+  .object({
+    ...base,
+    supplementId: uuid,
+    fromDate: date,
+    toDate: date.nullable(), // null = current
+    dose: z.number().positive(),
+    timesPerDay: z.number().positive(),
+    note: text,
+  })
+  .strict();
+
+/* ───────────────────────── Health logs ─────────────────────────
+ * Digestive, respiratory and other: events with date and note.
+ * Lumps and wounds: "body marks" with a location and a log of notes.
+ */
+export const HealthLog = z
+  .object({
+    ...base,
+    petId: uuid,
+    type: z.enum(['digestive', 'respiratory', 'other']),
+    startDate: date,
+    endDate: date.nullable(),
+    note: text,
+  })
+  .strict();
+
+export const HealthLogEvent = z
+  .object({
+    ...base,
+    healthLogId: uuid,
+    date,
+    time: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
+    subtype: z.string().min(1), // vomiting, diarrhoea, cough…
+    note: text,
+  })
+  .strict();
+
+export const VIEWS = ['left', 'right', 'top', 'bottom'] as const;
+export const WOUND_SUBTYPES = ['cut', 'scratch', 'bite', 'abrasion', 'burn', 'surgical', 'allergic_reaction', 'self_inflicted', 'other'] as const;
+export const MARK_STATUSES = {
+  lump: ['observation', 'study', 'removed'],
+  wound: ['open', 'healing', 'closed'],
+} as const;
+export const INITIAL_MARK_STATUS = { lump: 'observation', wound: 'open' } as const;
+
+export const BodyMark = z
+  .object({
+    ...base,
+    petId: uuid,
+    kind: z.enum(['lump', 'wound']), // editable: decides which list it appears in
+    subtype: z.enum(WOUND_SUBTYPES).nullable(), // wounds only
+    template: z.string().min(1), // silhouette used, e.g. 'dog-v1' | 'cat-v1'
+    view: z.enum(VIEWS),
+    x: z.number().min(0).max(1), // coordinates relative to the silhouette
+    y: z.number().min(0).max(1),
+    detectedDate: date,
+    initialSizeMm: z.number().positive().nullable(),
+    description: text, // for wounds: cause or context
+    treatment: text,
+  })
+  .strict();
+
+export const BodyMarkNote = z
+  .object({
+    ...base,
+    bodyMarkId: uuid,
+    date,
+    text: z.string().min(1), // what was done and how it looks
+    status: z.enum([...MARK_STATUSES.lump, ...MARK_STATUSES.wound]), // must match its kind (see consistency)
+  })
+  .strict();
+
+/* ───────────────────────── Pet photos ─────────────────────────
+ * Uploaded from "Edit profile": square crop, 512 px, WebP (or JPEG if the browser
+ * cannot encode WebP), quality ~0.8 ⇒ 30–80 KB. Stored as base64 so it travels as-is
+ * in the export file. One live photo per pet (changing it updates the same record;
+ * removing it soft-deletes it).
+ */
+export const Photo = z
+  .object({
+    ...base,
+    petId: uuid,
+    mime: z.enum(['image/webp', 'image/jpeg']),
+    data: z.string().min(1).max(400_000), // base64 without the data: prefix
+    size: z.number().int().positive(), // pixels (square)
+  })
+  .strict();
+
+/* ───────────────────────── Pet sitting ───────────────────────── */
+export const Sitting = z
+  .object({
+    ...base,
+    petIds: z.array(uuid).min(1),
+    mode: z.enum(['at_home', 'away', 'with_us']),
+    sitterName: z.string().min(1),
+    sitterContact: text,
+    startDate: date,
+    endDate: date,
+    instructions: text, // instructions for the sitter
+    observations: text, // what happened during the stay
+  })
+  .strict();
+
+/* ───────────────────────── Insurance and expenses (v2) ───────────────────────── */
+export const Policy = z
+  .object({
+    ...base,
+    petId: uuid,
+    insurer: z.string().min(1),
+    startDate: date,
+    status: z.enum(['active', 'cancelled']),
+  })
+  .strict();
+
+export const PolicyPeriod = z
+  .object({ ...base, policyId: uuid, startDate: date, endDate: date, annualCost: cents })
+  .strict();
+
+export const Expense = z
+  .object({
+    ...base,
+    petId: uuid,
+    date,
+    category: z.enum(['consultation', 'vaccines', 'tests', 'surgery', 'medication', 'emergency', 'other']),
+    description: z.string().min(1),
+    amount: cents,
+    clinic: text,
+    coverage: z.enum(['covered', 'not_covered', 'pending']),
+    reimbursed: cents.nullable(), // < amount ⇒ "partly covered"
+    notCoveredReason: text,
+  })
+  .strict();
+
+/* ───────────────────────── Lab tests (v2) ───────────────────────── */
+export const Lab = z.object({ ...base, name: z.string().min(1) }).strict();
+
+export const LabParameter = z
+  .object({
+    ...base,
+    name: z.string().min(1),
+    group: z.enum(['biochemistry', 'hematology', 'urine', 'hormones', 'other']),
+    baseUnit: z.string().min(1),
+    aliases: z.array(z.string()),
+    conversions: z.array(z.object({ unit: z.string(), factor: z.number().positive() })), // base = value × factor
+  })
+  .strict();
+
+export const LabTest = z
+  .object({ ...base, petId: uuid, date, labId: uuid, note: text })
+  .strict();
+
+export const LabResult = z
+  .object({
+    ...base,
+    labTestId: uuid,
+    parameterId: uuid.nullable(), // null = not mapped to the catalogue
+    originalName: z.string().min(1),
+    value: z.number(),
+    unit: z.string(),
+    rangeMin: z.number().nullable(), // the lab's range in THAT test
+    rangeMax: z.number().nullable(),
+    note: text,
+  })
+  .strict();
+
+/* ───────────────────────── Table registry and types ───────────────────────── */
+export const SCHEMAS = {
+  pets: Pet,
+  weights: WeightEntry,
+  reminders: Reminder,
+  completions: Completion,
+  history: HistoryEntry,
+  dietVariants: DietVariant,
+  variantFoods: VariantFood,
+  dietSegments: DietSegment,
+  supplements: Supplement,
+  supplementDosages: SupplementDosage,
+  photos: Photo,
+  healthLogs: HealthLog,
+  healthLogEvents: HealthLogEvent,
+  bodyMarks: BodyMark,
+  bodyMarkNotes: BodyMarkNote,
+  sittings: Sitting,
+  policies: Policy,
+  policyPeriods: PolicyPeriod,
+  expenses: Expense,
+  labs: Lab,
+  labParameters: LabParameter,
+  labTests: LabTest,
+  labResults: LabResult,
+} as const;
+export type TableName = keyof typeof SCHEMAS;
+
+export type Pet = z.infer<typeof Pet>;
+export type WeightEntry = z.infer<typeof WeightEntry>;
+export type Reminder = z.infer<typeof Reminder>;
+export type Completion = z.infer<typeof Completion>;
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+export type DietVariant = z.infer<typeof DietVariant>;
+export type VariantFood = z.infer<typeof VariantFood>;
+export type DietSegment = z.infer<typeof DietSegment>;
+export type Supplement = z.infer<typeof Supplement>;
+export type SupplementDosage = z.infer<typeof SupplementDosage>;
+export type Photo = z.infer<typeof Photo>;
+export type HealthLog = z.infer<typeof HealthLog>;
+export type HealthLogEvent = z.infer<typeof HealthLogEvent>;
+export type BodyMark = z.infer<typeof BodyMark>;
+export type BodyMarkNote = z.infer<typeof BodyMarkNote>;
+export type Sitting = z.infer<typeof Sitting>;
+export type Policy = z.infer<typeof Policy>;
+export type PolicyPeriod = z.infer<typeof PolicyPeriod>;
+export type Expense = z.infer<typeof Expense>;
+export type Lab = z.infer<typeof Lab>;
+export type LabParameter = z.infer<typeof LabParameter>;
+export type LabTest = z.infer<typeof LabTest>;
+export type LabResult = z.infer<typeof LabResult>;
+
+/* ───────────────────────── Database (Dexie) ───────────────────────── */
+type DbTables = { [K in TableName]: Table<z.infer<(typeof SCHEMAS)[K]>, string> };
+
+export const db = new Dexie('pet-health-record') as Dexie &
+  DbTables & { meta: Table<{ key: string; value: unknown }, string> };
+
+db.version(1).stores({
+  pets: 'id, order, updatedAt',
+  weights: 'id, [petId+date], updatedAt',
+  reminders: 'id, petId, groupId, nextDate, type, updatedAt',
+  completions: 'id, reminderId, date, updatedAt',
+  history: 'id, [petId+date], type, updatedAt',
+  dietVariants: 'id, petId, updatedAt',
+  variantFoods: 'id, variantId, updatedAt',
+  dietSegments: 'id, [petId+fromDate], updatedAt',
+  supplements: 'id, petId, updatedAt',
+  supplementDosages: 'id, supplementId, fromDate, updatedAt',
+  photos: 'id, petId, updatedAt',
+  healthLogs: 'id, petId, type, updatedAt',
+  healthLogEvents: 'id, healthLogId, date, updatedAt',
+  bodyMarks: 'id, petId, kind, updatedAt',
+  bodyMarkNotes: 'id, bodyMarkId, date, updatedAt',
+  sittings: 'id, *petIds, startDate, updatedAt',
+  policies: 'id, petId, updatedAt',
+  policyPeriods: 'id, policyId, updatedAt',
+  expenses: 'id, [petId+date], updatedAt',
+  labs: 'id, updatedAt',
+  labParameters: 'id, group, *aliases, updatedAt',
+  labTests: 'id, [petId+date], updatedAt',
+  labResults: 'id, labTestId, parameterId, updatedAt',
+  meta: 'key', // deviceId, lastSync, lastExport, language (not exported)
+});
+
+/* ───────────────────────── Interface language ─────────────────────────
+ * A per-PHONE preference (each person can use their own language): stored in `meta`,
+ * which is neither exported nor merged. Data stores codes (enums), never translated
+ * text, so a file is identical in any language.
+ */
+export const LANGUAGES = ['es', 'en'] as const;
+export type Language = (typeof LANGUAGES)[number];
+export const DEFAULT_LANGUAGE: Language = 'es';
+export const LOCALE: Record<Language, string> = { es: 'es-ES', en: 'en-GB' }; // day/month dates, euros
+
+export async function readLanguage(): Promise<Language> {
+  const m = await db.meta.get('language');
+  return (LANGUAGES as readonly string[]).includes(m?.value as string) ? (m!.value as Language) : DEFAULT_LANGUAGE;
+}
+export const saveLanguage = (l: Language) => db.meta.put({ key: 'language', value: l });
+
+export const now = () => new Date().toISOString();
+export const newRecord = () => ({
+  id: crypto.randomUUID(),
+  createdAt: now(),
+  updatedAt: now(),
+  deletedAt: null as string | null,
+});
+/** Marks a record as modified. To delete: touch({ ...r, deletedAt: now() }). */
+export const touch = <T extends { updatedAt: string }>(r: T): T => ({ ...r, updatedAt: now() });
+
+/* ───────────────────────── Predefined pets (v1 and v2) ─────────────────────────
+ * FIXED ids: both phones create the same pets with the same ids, so merging never
+ * duplicates them. Name, breed, etc. are edited in the profile; pets cannot be added
+ * or removed. Default names are data (Spanish) and can be renamed.
+ * In v3 (APK) pets will be configured by import and this seed will no longer be used.
+ */
+export const PREDEFINED_PETS = [
+  { id: '7f1dbafd-5faa-4605-a8a1-4a28a001fc70', name: 'Gato 1', species: 'cat', theme: 'cat1', order: 0 },
+  { id: 'a2587bab-dfae-4735-a9ab-fd3b88bcc247', name: 'Gato 2', species: 'cat', theme: 'cat2', order: 1 },
+  { id: '9a639587-fad4-4413-8c2d-7bbc8b058237', name: 'Gato 3', species: 'cat', theme: 'cat3', order: 2 },
+  { id: '549d108f-74d8-44f6-a776-fb10b68a3ec5', name: 'Perro 1', species: 'dog', theme: 'dog1', order: 3 },
+  { id: '3c874cdd-4613-4180-a27d-8951d747dc60', name: 'Perro 2', species: 'dog', theme: 'dog2', order: 4 },
+] as const;
+
+/** Creates the missing pets. Fixed old timestamp so any real edit wins when merging. */
+export function seedPets(existing: Pick<Pet, 'id'>[]): Pet[] {
+  const have = new Set(existing.map((p) => p.id));
+  const t0 = '2000-01-01T00:00:00.000Z';
+  return PREDEFINED_PETS.filter((p) => !have.has(p.id)).map((p) => ({
+    ...p,
+    createdAt: t0,
+    updatedAt: t0,
+    deletedAt: null,
+    breed: '',
+    sex: 'male',
+    neutered: false,
+    birthDate: null,
+    microchip: null,
+    allergies: '',
+    chronicMedication: '',
+    mealsPerDay: 2,
+    archived: false,
+  }));
+}
+
+/* ───────────────────────── Dates ───────────────────────── */
+const toDate = (d: string) => new Date(d + 'T00:00:00Z');
+const toIso = (d: Date) => d.toISOString().slice(0, 10);
+export const today = () => {
+  const n = new Date();
+  return toIso(new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())));
+};
+export function addDays(d: string, n: number): string {
+  const x = toDate(d);
+  x.setUTCDate(x.getUTCDate() + n);
+  return toIso(x);
+}
+export function daysBetween(a: string, b: string): number {
+  return Math.round((toDate(b).getTime() - toDate(a).getTime()) / 86_400_000);
+}
+export function addInterval(d: string, every: number, unit: 'days' | 'weeks' | 'months' | 'years'): string {
+  if (unit === 'days') return addDays(d, every);
+  if (unit === 'weeks') return addDays(d, every * 7);
+  const x = toDate(d);
+  const day = x.getUTCDate();
+  x.setUTCDate(1);
+  x.setUTCMonth(x.getUTCMonth() + (unit === 'months' ? every : every * 12));
+  const last = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate();
+  x.setUTCDate(Math.min(day, last)); // 31 Jan + 1 month = 28/29 Feb
+  return toIso(x);
+}
+
+/* ───────────────────────── Rules: reminders ───────────────────────── */
+/** Completes a reminder: returns the completion and the updated reminder. */
+export function completeReminder(r: Reminder, actualDate: string, note = '') {
+  const completion: Completion = { ...newRecord(), reminderId: r.id, date: actualDate, scheduledDate: r.nextDate, note };
+  const updated: Reminder = r.repeat
+    ? touch({ ...r, nextDate: addInterval(actualDate, r.repeat.every, r.repeat.unit) })
+    : touch({ ...r, active: false });
+  return { completion, updated, delayDays: daysBetween(r.nextDate, actualDate) };
+}
+
+/** Latest completed date per type (for the extended history summary). */
+export function lastDatesByType(reminders: Reminder[], completions: Completion[], petId: string) {
+  const byId = new Map(reminders.filter((r) => !r.deletedAt && r.petId === petId).map((r) => [r.id, r]));
+  const res = new Map<string, string>(); // key: type (or custom type)
+  for (const c of completions) {
+    const r = !c.deletedAt && byId.get(c.reminderId);
+    if (!r) continue;
+    const k = r.type === 'other' ? r.customType || 'other' : r.type;
+    if (!res.has(k) || res.get(k)! < c.date) res.set(k, c.date);
+  }
+  return res;
+}
+
+/* ───────────────────────── Rules: medical history ───────────────────────── */
+export const isOngoing = (e: HistoryEntry, day = today()) => !e.deletedAt && e.endDate !== null && e.date <= day && day <= e.endDate;
+
+/* ───────────────────────── Rules: diet ───────────────────────── */
+export type Meal = { date: string; meal: number; variantId: string | null; change: DietSegment['change']; segmentId: string | null };
+
+/** Absolute index of a meal, to count "N meals" across several days. */
+const mealIndex = (d: string, m: number, perDay: number) => daysBetween('2000-01-01', d) * perDay + (m - 1);
+
+/**
+ * Resolves what was (or will be) eaten at each meal in [from, to].
+ * The segment that starts latest (tie: created latest) and covers the meal wins.
+ */
+export function resolveMeals(segments: DietSegment[], perDay: number, from: string, to: string): Meal[] {
+  const ss = segments
+    .filter((s) => !s.deletedAt)
+    .map((s) => ({ s, start: mealIndex(s.fromDate, s.fromMeal, perDay) }))
+    .sort((a, b) => b.start - a.start || b.s.createdAt.localeCompare(a.s.createdAt));
+  const out: Meal[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    for (let k = 1; k <= perDay; k++) {
+      const i = mealIndex(d, k, perDay);
+      const m = ss.find(({ s, start }) => start <= i && (s.meals === null || i < start + s.meals));
+      out.push({ date: d, meal: k, variantId: m?.s.variantId ?? null, change: m?.s.change ?? null, segmentId: m?.s.id ?? null });
+    }
+  }
+  return out;
+}
+
+/** Cost of one meal of the variant, in cents (unrounded). */
+export function variantMealCost(v: DietVariant, foods: VariantFood[]): number {
+  return foods
+    .filter((f) => f.variantId === v.id && !f.deletedAt)
+    .reduce((s, f) => s + v.gramsPerMeal * (f.percent / 100) * (f.packagePrice / f.packageSizeG), 0);
+}
+
+export const DAYS_PER_MONTH = 30.4375;
+export type Cost = { perMeal: number; perDay: number; perMonth: number };
+const fromDaily = (perDay: number, mealsPerDay: number): Cost => ({ perMeal: perDay / mealsPerDay, perDay, perMonth: perDay * DAYS_PER_MONTH });
+
+/** Average FOOD cost from the resolved meals. Ignores "other food". */
+export function foodCost(meals: Meal[], variants: DietVariant[], foods: VariantFood[], perDay: number): Cost {
+  const cost = new Map(variants.map((v) => [v.id, variantMealCost(v, foods)]));
+  const valid = meals.filter((m) => m.variantId && cost.has(m.variantId) && m.change !== 'other_food');
+  const perMeal = valid.length ? valid.reduce((s, m) => s + cost.get(m.variantId!)!, 0) / valid.length : 0;
+  return { perMeal, perDay: perMeal * perDay, perMonth: perMeal * perDay * DAYS_PER_MONTH };
+}
+
+/** Daily cost of a supplement dosage, in cents. */
+export const dosageDailyCost = (s: Supplement, d: SupplementDosage) => (d.dose * d.timesPerDay * s.packagePrice) / s.unitsPerPackage;
+
+/** Supplement cost of a pet on a given day (dosages in force that day). */
+export function supplementsDailyCost(sups: Supplement[], dosages: SupplementDosage[], petId: string, day: string): number {
+  const byId = new Map(sups.filter((s) => !s.deletedAt && s.petId === petId).map((s) => [s.id, s]));
+  return dosages
+    .filter((d) => !d.deletedAt && byId.has(d.supplementId) && d.fromDate <= day && (d.toDate === null || day <= d.toDate))
+    .reduce((t, d) => t + dosageDailyCost(byId.get(d.supplementId)!, d), 0);
+}
+
+/** Average food + supplements cost in [from, to]. Per meal = per day ÷ meals per day. */
+export function totalCost(a: {
+  meals: Meal[]; variants: DietVariant[]; foods: VariantFood[]; mealsPerDay: number;
+  supplements: Supplement[]; dosages: SupplementDosage[]; petId: string; from: string; to: string;
+}): { food: Cost; supplements: Cost; total: Cost } {
+  const food = foodCost(a.meals, a.variants, a.foods, a.mealsPerDay);
+  let sum = 0, days = 0;
+  for (let d = a.from; d <= a.to; d = addDays(d, 1), days++) sum += supplementsDailyCost(a.supplements, a.dosages, a.petId, d);
+  const supplements = fromDaily(days ? sum / days : 0, a.mealsPerDay);
+  return { food, supplements, total: fromDaily(food.perDay + supplements.perDay, a.mealsPerDay) };
+}
+
+/** Latest date (<= today) on which each variant was eaten. */
+export function lastVariantDate(meals: Meal[], day = today()) {
+  const m = new Map<string, string>();
+  for (const x of meals) if (x.variantId && x.date <= day && (!m.has(x.variantId) || m.get(x.variantId)! < x.date)) m.set(x.variantId, x.date);
+  return m;
+}
+
+/** Latest date (<= today) on which each supplement was given. */
+export function lastSupplementDate(dosages: SupplementDosage[], day = today()) {
+  const m = new Map<string, string>();
+  for (const d of dosages) {
+    if (d.deletedAt || d.fromDate > day) continue;
+    const last = d.toDate === null || d.toDate > day ? day : d.toDate;
+    if (!m.has(d.supplementId) || m.get(d.supplementId)! < last) m.set(d.supplementId, last);
+  }
+  return m;
+}
+
+/** Changes the dosage from a date: closes the current one the day before and creates the new one. */
+export function changeDosage(current: SupplementDosage | null, next: Omit<SupplementDosage, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>) {
+  const closed = current ? touch({ ...current, toDate: addDays(next.fromDate, -1) }) : null;
+  return { closed, created: { ...newRecord(), ...next } as SupplementDosage };
+}
+
+/* ───────────────────────── Rules: body marks ───────────────────────── */
+export function bodyMarkStatus(m: BodyMark, notes: BodyMarkNote[]): string {
+  const last = notes
+    .filter((n) => n.bodyMarkId === m.id && !n.deletedAt)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))[0];
+  return last?.status ?? INITIAL_MARK_STATUS[m.kind];
+}
+export const isMarkClosed = (status: string) => status === 'removed' || status === 'closed';
+
+/* ───────────────────────── Rules: insurance (v2) ───────────────────────── */
+export function coveredInPeriod(p: PolicyPeriod, policy: Policy, expenses: Expense[]): number {
+  return expenses
+    .filter((e) => !e.deletedAt && e.petId === policy.petId && e.date >= p.startDate && e.date <= p.endDate)
+    .reduce((s, e) => s + (e.reimbursed ?? 0), 0);
+}
+
+/* ───────────────────────── Export file ───────────────────────── */
+const tablesSchema = z.object(
+  Object.fromEntries(Object.entries(SCHEMAS).map(([k, s]) => [k, z.array(s).default([])])) as unknown as {
+    [K in TableName]: z.ZodDefault<z.ZodArray<(typeof SCHEMAS)[K]>>;
+  },
+);
+export type Tables = z.infer<typeof tablesSchema>;
+
+export const ExportFile = z
+  .object({
+    app: z.literal(APP_ID),
+    schemaVersion: z.number().int().positive(),
+    exportedAt: timestamp,
+    deviceId: z.string().min(1),
+    hash: z.string().length(64), // SHA-256 of the canonical content of `tables`
+    tables: tablesSchema,
+  })
+  .strict();
+export type ExportFile = z.infer<typeof ExportFile>;
+
+const Header = z.object({ app: z.literal(APP_ID), schemaVersion: z.number().int().positive() }).passthrough();
+
+/** Canonical JSON (sorted keys) so the hash is stable across devices. */
+export function canonical(v: unknown): string {
+  if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+  if (v && typeof v === 'object')
+    return (
+      '{' +
+      Object.keys(v)
+        .sort()
+        .map((k) => JSON.stringify(k) + ':' + canonical((v as Record<string, unknown>)[k]))
+        .join(',') +
+      '}'
+    );
+  return JSON.stringify(v);
+}
+
+export async function computeHash(tables: unknown): Promise<string> {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(tables)));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function deviceId(): Promise<string> {
+  const m = await db.meta.get('deviceId');
+  if (m) return m.value as string;
+  const id = crypto.randomUUID();
+  await db.meta.put({ key: 'deviceId', value: id });
+  return id;
+}
+
+export async function readAll(): Promise<Tables> {
+  const t: Record<string, unknown[]> = {};
+  for (const k of Object.keys(SCHEMAS) as TableName[]) {
+    const rows = (await db.table(k).toArray()) as { id: string }[];
+    t[k] = rows.sort((a, b) => a.id.localeCompare(b.id));
+  }
+  return t as Tables;
+}
+
+export async function exportAll(): Promise<ExportFile> {
+  const tables = await readAll();
+  const f: ExportFile = {
+    app: APP_ID,
+    schemaVersion: SCHEMA_VERSION,
+    exportedAt: now(),
+    deviceId: await deviceId(),
+    hash: await computeHash(tables),
+    tables,
+  };
+  return f;
+}
+
+/** Call once the exported file has actually been saved or shared. */
+export const markExported = (at: string) => db.meta.put({ key: 'lastExport', value: at });
+
+/* ───────────────────────── Import: reading and validation ───────────────────────── */
+export type ReadResult = { ok: true; file: ExportFile } | { ok: false; errors: string[] };
+
+/**
+ * Compatibility between versions: MIGRATIONS[n] converts a file from version n to n+1.
+ * Any schema change that is not purely additive bumps SCHEMA_VERSION and adds its step
+ * here; steps are never removed, so a v1 file can be imported in any later version
+ * (by chaining steps).
+ * Future example: 1: (f) => ({ ...f, schemaVersion: 2, tables: { ...f.tables, newTable: [] } }),
+ */
+export const MIGRATIONS: Record<number, (f: any) => any> = {};
+
+export function migrate(raw: any): any {
+  let f = raw;
+  while (f.schemaVersion < SCHEMA_VERSION) {
+    const step = MIGRATIONS[f.schemaVersion];
+    if (!step) throw new Error(`Missing migration from version ${f.schemaVersion}`);
+    f = step(f);
+  }
+  return f;
+}
+
+/** Error messages are i18n keys (the interface translates them). */
+export async function readFile(content: string): Promise<ReadResult> {
+  let raw: any;
+  try {
+    raw = JSON.parse(content);
+  } catch {
+    return { ok: false, errors: ['import.invalidJson'] };
+  }
+  const head = Header.safeParse(raw);
+  if (!head.success) return { ok: false, errors: ['import.notThisApp'] };
+  if (head.data.schemaVersion > SCHEMA_VERSION) return { ok: false, errors: ['import.newerVersion'] };
+  if ((await computeHash(raw.tables)) !== raw.hash) return { ok: false, errors: ['import.hashMismatch'] };
+  let migrated: unknown;
+  try {
+    migrated = migrate(raw);
+  } catch (e) {
+    return { ok: false, errors: [(e as Error).message] };
+  }
+  const r = ExportFile.safeParse(migrated);
+  if (!r.success) return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => `${i.path.join('.')}: ${i.message}`) };
+  return { ok: true, file: r.data };
+}
+
+/* ───────────────────────── Consistency between records ─────────────────────────
+ * `message` is an i18n key; `params` fills its placeholders.
+ */
+export type Problem = { level: 'error' | 'warning'; table: string; id: string; message: string; params?: Record<string, string> };
+
+// [table, field, target table]
+const REFS: [TableName, string, TableName][] = [
+  ['weights', 'petId', 'pets'],
+  ['reminders', 'petId', 'pets'],
+  ['completions', 'reminderId', 'reminders'],
+  ['history', 'petId', 'pets'],
+  ['dietVariants', 'petId', 'pets'],
+  ['variantFoods', 'variantId', 'dietVariants'],
+  ['dietSegments', 'petId', 'pets'],
+  ['dietSegments', 'variantId', 'dietVariants'],
+  ['supplements', 'petId', 'pets'],
+  ['supplementDosages', 'supplementId', 'supplements'],
+  ['photos', 'petId', 'pets'],
+  ['healthLogs', 'petId', 'pets'],
+  ['healthLogEvents', 'healthLogId', 'healthLogs'],
+  ['bodyMarks', 'petId', 'pets'],
+  ['bodyMarkNotes', 'bodyMarkId', 'bodyMarks'],
+  ['policies', 'petId', 'pets'],
+  ['policyPeriods', 'policyId', 'policies'],
+  ['expenses', 'petId', 'pets'],
+  ['labTests', 'petId', 'pets'],
+  ['labTests', 'labId', 'labs'],
+  ['labResults', 'labTestId', 'labTests'],
+  ['labResults', 'parameterId', 'labParameters'],
+];
+
+/** Validates the FINAL state (local + incoming already merged), not just the file. */
+export function checkConsistency(t: Tables): Problem[] {
+  const P: Problem[] = [];
+  const err = (table: string, id: string, message: string, params?: Record<string, string>) => P.push({ level: 'error', table, id, message, params });
+  const warn = (table: string, id: string, message: string, params?: Record<string, string>) => P.push({ level: 'warning', table, id, message, params });
+  const alive = <K extends TableName>(k: K) => (t[k] as Tables[K]).filter((r) => !r.deletedAt) as Tables[K];
+  const round = (x: number) => Math.round(x * 100) / 100;
+  const badRange = (table: string, id: string, from: string, to: string | null) => {
+    if (to !== null && to < from) err(table, id, 'check.endBeforeStart');
+  };
+
+  // 1) References
+  for (const [table, field, target] of REFS) {
+    const ids = new Set(alive(target).map((r) => r.id));
+    for (const r of alive(table) as Record<string, any>[])
+      if (r[field] != null && !ids.has(r[field])) err(table, r.id, 'check.brokenReference', { field });
+  }
+  const pets = new Map(alive('pets').map((p) => [p.id, p]));
+  for (const s of alive('sittings')) for (const p of s.petIds) if (!pets.has(p)) err('sittings', s.id, 'check.brokenReference', { field: 'petIds' });
+
+  // 2) Reminders
+  for (const r of alive('reminders')) if (r.type === 'other' && !r.customType.trim()) err('reminders', r.id, 'check.customTypeMissing');
+
+  // 3) History
+  for (const e of alive('history')) badRange('history', e.id, e.date, e.endDate);
+
+  // 4) Diet
+  const variants = new Map(alive('dietVariants').map((v) => [v.id, v]));
+  const mix = new Map<string, number>();
+  for (const f of alive('variantFoods')) mix.set(f.variantId, (mix.get(f.variantId) ?? 0) + f.percent);
+  for (const v of variants.values()) {
+    const s = mix.get(v.id);
+    if (s === undefined) warn('dietVariants', v.id, 'check.variantWithoutFoods');
+    else if (round(s) !== 100) err('dietVariants', v.id, 'check.mixNot100');
+  }
+  for (const s of alive('dietSegments')) {
+    const p = pets.get(s.petId);
+    const v = s.variantId ? variants.get(s.variantId) : undefined;
+    if (v && v.petId !== s.petId) err('dietSegments', s.id, 'check.variantOfOtherPet');
+    if (!s.variantId && s.change !== 'other_food') err('dietSegments', s.id, 'check.segmentWithoutVariant');
+    if (p && s.fromMeal > p.mealsPerDay) err('dietSegments', s.id, 'check.mealOutOfRange');
+  }
+  const dosages = new Map<string, SupplementDosage[]>();
+  for (const d of alive('supplementDosages')) {
+    badRange('supplementDosages', d.id, d.fromDate, d.toDate);
+    dosages.set(d.supplementId, [...(dosages.get(d.supplementId) ?? []), d]);
+  }
+  for (const [sid, ds] of dosages) {
+    const o = [...ds].sort((a, b) => a.fromDate.localeCompare(b.fromDate));
+    for (let i = 1; i < o.length; i++)
+      if (o[i - 1].toDate === null || o[i].fromDate <= o[i - 1].toDate!) err('supplementDosages', o[i].id, 'check.overlappingDosages');
+    const s = alive('supplements').find((x) => x.id === sid);
+    if (s && !s.active && o.some((d) => d.toDate === null)) warn('supplements', sid, 'check.inactiveWithOpenDosage');
+  }
+
+  // 5) Photos: one live photo per pet
+  const seenPhoto = new Set<string>();
+  for (const f of alive('photos')) {
+    if (seenPhoto.has(f.petId)) warn('photos', f.id, 'check.duplicatePhoto');
+    seenPhoto.add(f.petId);
+  }
+
+  // 6) Health logs and body marks
+  for (const h of alive('healthLogs')) badRange('healthLogs', h.id, h.startDate, h.endDate);
+  const marks = new Map(alive('bodyMarks').map((m) => [m.id, m]));
+  for (const m of marks.values()) {
+    const p = pets.get(m.petId);
+    if (p && !m.template.startsWith(p.species)) err('bodyMarks', m.id, 'check.templateSpecies', { template: m.template, species: p.species });
+    if (m.kind === 'lump' && m.subtype) warn('bodyMarks', m.id, 'check.lumpWithSubtype');
+  }
+  for (const n of alive('bodyMarkNotes')) {
+    const m = marks.get(n.bodyMarkId);
+    if (m && !(MARK_STATUSES[m.kind] as readonly string[]).includes(n.status))
+      err('bodyMarkNotes', n.id, 'check.statusNotForKind', { status: n.status, kind: m.kind });
+  }
+
+  // 7) Pet sitting
+  for (const s of alive('sittings')) badRange('sittings', s.id, s.startDate, s.endDate);
+
+  // 8) Insurance and expenses
+  const periods = new Map<string, PolicyPeriod[]>();
+  for (const p of alive('policyPeriods')) {
+    badRange('policyPeriods', p.id, p.startDate, p.endDate);
+    periods.set(p.policyId, [...(periods.get(p.policyId) ?? []), p]);
+  }
+  for (const [, ps] of periods) {
+    const o = [...ps].sort((a, b) => a.startDate.localeCompare(b.startDate));
+    for (let i = 1; i < o.length; i++) if (o[i].startDate <= o[i - 1].endDate) err('policyPeriods', o[i].id, 'check.overlappingPeriods');
+  }
+  for (const e of alive('expenses')) {
+    if (e.reimbursed != null && e.reimbursed > e.amount) err('expenses', e.id, 'check.reimbursedOverAmount');
+    if (e.coverage === 'not_covered' && e.reimbursed) warn('expenses', e.id, 'check.notCoveredButReimbursed');
+    if (e.coverage === 'covered' && e.reimbursed == null) warn('expenses', e.id, 'check.reimbursedMissing');
+  }
+
+  // 9) Weights and lab tests
+  const seenWeight = new Set<string>();
+  for (const w of alive('weights')) {
+    if (w.kg < 0.2 || w.kg > 120) warn('weights', w.id, 'check.unusualWeight');
+    const k = `${w.petId}|${w.date}`;
+    if (seenWeight.has(k)) warn('weights', w.id, 'check.duplicateWeight');
+    seenWeight.add(k);
+  }
+  const seenTest = new Set<string>();
+  for (const l of alive('labTests')) {
+    const k = `${l.petId}|${l.date}|${l.labId}`;
+    if (seenTest.has(k)) warn('labTests', l.id, 'check.duplicateLabTest');
+    seenTest.add(k);
+  }
+  for (const r of alive('labResults')) {
+    if (r.parameterId === null) warn('labResults', r.id, 'check.unmappedParameter', { name: r.originalName });
+    if (r.rangeMin != null && r.rangeMax != null && r.rangeMin > r.rangeMax) err('labResults', r.id, 'check.invalidRange');
+  }
+  return P;
+}
+
+/* ───────────────────────── Merge between two phones ───────────────────────── */
+export type Conflict = { table: TableName; id: string; local: unknown; incoming: unknown };
+export type MergePlan = {
+  added: number;
+  updated: number;
+  unchanged: number;
+  keptLocal: number;
+  conflicts: Conflict[]; // both sides changed since the last sync
+  result: Tables; // proposed final state (in a conflict the newest wins unless the user chooses)
+};
+
+/**
+ * The record with the latest `updatedAt` wins. It is a real conflict when BOTH sides
+ * changed after the last sync (`lastSync`); the interface shows them so the user can
+ * choose before applying. Timestamps are always toISOString(), so they compare as text.
+ */
+export function planMerge(local: Tables, incoming: Tables, lastSync: string | null): MergePlan {
+  const plan: MergePlan = { added: 0, updated: 0, unchanged: 0, keptLocal: 0, conflicts: [], result: {} as Tables };
+  for (const k of Object.keys(SCHEMAS) as TableName[]) {
+    type Row = { id: string; updatedAt: string };
+    const map = new Map<string, Row>((local[k] as Row[]).map((r) => [r.id, r]));
+    for (const e of incoming[k] as Row[]) {
+      const l = map.get(e.id);
+      if (!l) {
+        plan.added++;
+        map.set(e.id, e);
+      } else if (l.updatedAt === e.updatedAt) {
+        plan.unchanged++;
+      } else {
+        if (lastSync && l.updatedAt > lastSync && e.updatedAt > lastSync) plan.conflicts.push({ table: k, id: e.id, local: l, incoming: e });
+        if (e.updatedAt > l.updatedAt) {
+          plan.updated++;
+          map.set(e.id, e);
+        } else plan.keptLocal++;
+      }
+    }
+    (plan.result as Record<string, unknown>)[k] = [...map.values()];
+  }
+  return plan;
+}
+
+/** Applies the user's choices for conflicts ('local' keeps this phone's version). */
+export function applyChoices(plan: MergePlan, choices: Record<string, 'local' | 'incoming'>): Tables {
+  const result = { ...plan.result } as Record<TableName, { id: string }[]>;
+  for (const c of plan.conflicts) {
+    if (choices[`${c.table}:${c.id}`] !== 'local') continue;
+    result[c.table] = result[c.table].map((r) => (r.id === c.id ? (c.local as { id: string }) : r));
+  }
+  return result as Tables;
+}
+
+/** Applies the result in ONE transaction (all or nothing). Returns the prior backup for undo. */
+export async function apply(result: Tables, replace = false): Promise<ExportFile> {
+  const backup = await exportAll();
+  await db.transaction('rw', db.tables, async () => {
+    for (const k of Object.keys(SCHEMAS) as TableName[]) {
+      const table = db.table(k);
+      if (replace) await table.clear();
+      await table.bulkPut(result[k] as unknown[]);
+    }
+    await db.meta.put({ key: 'lastSync', value: now() });
+  });
+  return backup;
+}

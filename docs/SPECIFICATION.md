@@ -1,0 +1,303 @@
+# Pet Health Record · v1 development specification
+
+Document version: 8 Dec 2026 · Data schema: `src/lib/schema.ts` (version 1)
+Reference mockup (in Spanish): https://claude.ai/artifact/XnPFPGMWi6sF1g9NK4MqF2
+Spanish version of this document: `ESPECIFICACION.md`
+
+> All code identifiers, stored values and the data model are in English. Only the interface is translated (Spanish by default).
+
+## 1. Goal and context
+
+A mobile-first web app that works as a digital health record for 5 pets (3 cats and 2 dogs). It covers medical history, reminders, diet, health tracking and care by third parties (pet sitters).
+
+- It is used by **two people, each with their own phone**. There is no server: data is stored on each phone and synced manually by exporting and importing a JSON file (for example through Google Drive).
+- It is first validated as an **installable web app (PWA)** in v1 and v2. v3 packages it as an Android APK with Capacitor without rewriting the code.
+
+## 2. Versions and scope
+
+| v1 · web (PWA) | v2 · web (PWA) | v3 · APK |
+|---|---|---|
+| Home, pet profiles and weight | Costs and insurance | Capacitor packaging |
+| Reminders (list, calendar, mark as done) | Lab tests (chart, table, prompt-based import, catalogue) | Local notifications |
+| Medical history (short and extended summary) | Changes and suggestions from v1 usage | Pets configured by import (no fixed list) |
+| Diet (variants and calendar) | | |
+| Health tracking: digestive, respiratory, other, lumps and wounds | | |
+| Pet sitting | | |
+| Export, import and merge between two phones | | |
+| Interface in Spanish and English | | |
+| **5 predefined pets** (3 cats and 2 dogs) | | |
+
+The schema already includes the cost and lab-test tables so no migration is needed later. Those screens are not built in v1.
+
+**Predefined pets (v1 and v2)**: the app ships with 5 pets (Gato 1, Gato 2, Gato 3, Perro 1 and Perro 2) with **fixed ids** (`PREDEFINED_PETS` in `schema.ts`).
+- Missing pets are created at start-up (`seedPets`). Pets cannot be added or removed.
+- Name, breed and the other details are edited in the profile. Species and theme are fixed.
+- Fixed ids are required for syncing: both phones have the same pets, so merging never duplicates them.
+- Seed pets carry a fixed old modification date, so any real edit wins when merging.
+- In v3 pets stop being fixed and are configured by importing a file. The v1 ids remain valid, so no data is lost.
+
+## 3. Architecture
+
+- **Stack**: **Svelte 5** with Vite and TypeScript, as a single-page app (no SvelteKit). Dexie on top of IndexedDB, Zod for validation, `vite-plugin-pwa` for offline use and installation, and Chart.js or uPlot for charts.
+- **Why Svelte**: small, fast bundles on the phone, less boilerplate for the forms and lists this app is made of, and it works unchanged with Capacitor for the v3 APK. Vue would also have worked; what matters most is keeping the logic in `schema.ts`, independent of the framework.
+- **Routing**: hash-based (`#/pet/…`), so reloading any screen works on GitHub Pages and later inside the APK.
+- **Layers**: screens → domain logic (the functions in `schema.ts`) → repository (single access point to Dexie) → IndexedDB.
+- **Structure**: one folder per module (`pets`, `weight`, `reminders`, `history`, `diet`, `health`, `sitting`, `backup`, `i18n`, and later `costs` and `lab`).
+- **Hosting**: GitHub Pages, deployed automatically with GitHub Actions (see §10). Data never leaves the phone except when exported.
+- **Persistence**: request `navigator.storage.persist()` at start-up. Warn if more than 15 days have passed since the last export.
+- **Theme and photo**: each pet's colour palette is fixed and chosen through the `theme` field. The **photo is uploaded from "Edit profile"** and stored in the database (`photos` table), not in the code. That way it travels in backups to both phones and is never published in the repository. Without a photo, the species silhouette is shown.
+
+## 4. Navigation and design
+
+- **Bottom bar**: Home · Reminders · Pet sitting · Settings. Each pet is opened from "My pets" on Home, and all its screens show Home as the active tab.
+- **Per-pet theme**: on a pet's screens the background is pastel, the accent colour is the pet's own and the header shows its photo and name. In global views, each pet is identified by its colour and photo in tags and rows. Colour is never the only cue: the name is always shown too.
+
+| Pet | Background | Accent |
+|---|---|---|
+| Gato 1 | `#FBE4DF` | `#9A3624` |
+| Gato 2 | `#E3EEFB` | `#204A8C` |
+| Gato 3 | `#EAE3F7` | `#52358F` |
+| Perro 1 | `#DDF0E6` | `#185A3D` |
+| Perro 2 | `#FCEFD0` | `#6F4700` |
+
+- **Accessibility**: touch targets of at least 44 px and text contrast of at least 4.5:1.
+
+## 5. Modules and business rules
+
+### 5.1 Home, profiles and weight
+- **Home**: avatars of the 5 pets, upcoming and overdue reminders, and open health tracking items.
+- **Profile**: basic details, current weight with a small chart, and links to history, reminders, health tracking, diet and, in v2, lab tests and costs. Details can be edited, but pets cannot be created or deleted (see §2).
+- **Photo** (in "Edit profile"): "Change photo" opens the phone's gallery or camera. The image is cropped square, resized to 512 px and stored as WebP (or JPEG if the browser cannot encode WebP) at quality 0.8, about 30–80 KB. There is one live photo per pet: changing it updates the same record and "Remove photo" marks it as deleted.
+- **Weight**: weight chart per pet and a **global entry form** to record the weights of several pets at once. Empty fields are skipped.
+- Non-blocking warnings: weight outside 0.2–120 kg, or two weights on the same day.
+
+### 5.2 Reminders
+- **Fields**: name, type, pets, next date, repetition (or "once only") and notes.
+- **Several pets**: one record is created per pet, linked by `groupId`, so each pet has its own "done" state.
+- **Types**: vaccine, antiparasitic, food, faecal test, check-up, lab test and "Other…". With "Other…" the user types the type name, which then appears in the filters.
+- **Filters**: by pet and by type. Only existing types are shown.
+- **Mark as done**: asks for the actual date and stores it together with the scheduled one. **The next date is the actual date plus the interval**, so being N days late (or early) shifts the whole series by N days (`completeReminder`). A non-repeating reminder becomes inactive.
+- When completing a group reminder, the user can choose which pets in the group were done.
+- **Views**: list (overdue and upcoming, highlighting those due within 7 days) and monthly calendar with a coloured dot per pet.
+- **Export to Google Calendar** (.ics) from the ⋯ menu, kept low-key.
+- **Form**: the same form creates and edits. When editing, past completions and a delete button are added.
+
+### 5.3 Medical history
+- **Entry**: date, type (consultation, diagnosis, treatment, vaccine, test, surgery or other), title, description, clinic and whether it is relevant.
+- **Multi-day treatments**: also have an end date (`endDate`) and a dosage (`dosage`). While date ≤ today ≤ end, they are shown as **Ongoing**.
+- **List**: ongoing treatments at the top, then the timeline with a type filter and a "Relevant only" option.
+- **Short summary**: profile, allergies, chronic medication, active problems (open tracking items and body marks), ongoing treatments, relevant milestones and latest weight.
+- **Extended summary**: the same, plus the full timeline **with each milestone's description** and the **latest date per reminder type** (`lastDatesByType`).
+- Both summaries can be shared as text or PDF, in the app's current language.
+
+### 5.4 Diet
+- **Meals per day**: configured per pet.
+- **Variant**: name, grams per meal and foods with their mix percentage, which must add up to 100 %. Each food has its package price and package size in grams.
+- **Active and inactive**: a variant can be active or inactive. Inactive variants are not offered in the calendar but keep their history and can be reactivated.
+- **"Variants" screen**: active and inactive variants, each with its cost per meal and **its latest meal** (`lastVariantDate`); active and inactive supplements with **their latest dose** (`lastSupplementDate`); and the average-cost table for the last 30 days.
+- **Monthly calendar**: each day is coloured by the variant(s) of its meals. Planned future days have a dashed border, changes show a short tag, and digestive events can be overlaid.
+- **Tapping a day** opens a sheet: from which meal, what was eaten (active variants), an optional change, and until when.
+  - **Past day**: for how many meals, or "until today".
+  - **Future day**: until the next change, or for N meals.
+- **Changes** and their tags: Other food (**Other**), Smaller amount (**−**), Split into 3 (**3×**), Easy-to-digest (**ED**). Plus an optional note. (Spanish tags: Otra, −, 3×, FD.)
+- **Segment model** (`DietSegment`, `resolveMeals`): each entry is a segment "from day D, meal M, for N meals (or open-ended)". For each meal, the segment that starts latest and covers it wins. When an N-meal segment ends, **the previous one applies again**, so a few days' exception never requires rewriting the usual diet.
+- **Cost** (`totalCost`): table with rows Food, Supplements and **Total**, and columns per meal, per day and per month.
+  - Food (`foodCost`): average of the resolved meals in the period, excluding "other food" meals.
+  - Supplements (`supplementsDailyCost`): daily average of the dosages in force on each day of the period.
+  - Per meal = per day ÷ meals per day; per month = per day × 30.44.
+- **30-day summary**: % of meals per variant, meals with changes, and coincidences with digestive events. Shown as a time coincidence, not a cause.
+- **Supplements**, with the same concept as variants:
+  - **Supplement**: product, free unit (capsule, ml, sachet…), units per package, package price, and active or inactive.
+  - **Dosages** (`SupplementDosage`): each period with dose and times per day, from and to. A supplement's **history** is its list of dosages.
+  - "Change dosage from a date" closes the current one on the previous day and opens a new one (`changeDosage`). Deactivating the supplement closes the current dosage today; reactivating it opens a new one.
+  - "Edit supplement" screen: product details, current dosage, dosage history and status.
+
+### 5.5 Health tracking
+The type is chosen from a **drop-down**: Digestive, Respiratory, Other, Lumps and Wounds.
+
+- **Digestive, respiratory and other**: a tracking item has start, end and note, and contains events with date, optional time, subtype (vomiting, diarrhoea, cough…) and note. A chart of events per month is shown.
+- **Lumps and wounds** share a single model, the **body mark** (`BodyMark` and `BodyMarkNote`):
+  - **Mark details**: type (lump or wound), location on one of 4 views (left side, right side, top and underside), detection date, initial size, description or cause, and free-text treatment.
+  - **Editable type**: if a pet has both lumps and wounds, each appears in its own list.
+  - **Wound subtypes**: cut, scratch, bite, abrasion, burn, surgical, allergic reaction, self-inflicted or other.
+  - **Location**: the user taps the silhouette (dog or cat, depending on the species) to place a point, then adjusts it with zoom and drag. Coordinates are stored relative (0–1) to the template.
+  - **Notes** (`BodyMarkNote`): date, text ("what was done and how it looks") and status. **The mark's status is that of its latest note** (`bodyMarkStatus`).
+  - **Statuses**: for wounds, open, healing and closed. For lumps, under observation, under study (for example, cytology sent) and removed. Without notes, the initial status is "open" or "under observation".
+  - **Shared colours** with a legend in the list and the editor: red `#B42318` (open / under study), amber `#B45309` (healing / under observation) and grey `#5A645F` (closed / removed). Closed or removed marks can be hidden.
+
+### 5.6 Pet sitting
+- Own menu in the bottom bar, with filters by pet and by arrangement, split into upcoming and past.
+- **Record**: pets in care, arrangement (at home, stay elsewhere, or with us), sitter's name and contact, dates, **specific instructions** and **observations during the care**.
+- The detail screen has a button to copy the instructions and send them to the sitter.
+
+### 5.7 Backups and sync between two phones
+- **Export**: produces a JSON file with `app`, `schemaVersion`, `exportedAt`, `deviceId`, `hash` (SHA-256 of the canonical content) and `tables`. It is saved to Drive or shared through the system menu.
+- **Import**:
+  1. Read and validate (`readFile`): format, app, version (newer versions are rejected; older ones are migrated), hash and validation of every record.
+  2. Merge simulation (`planMerge`). Records are matched by UUID and the one with the latest `updatedAt` date wins. If both phones changed the same record since the last sync, it is a **conflict** and is shown so the user can choose.
+  3. Consistency of the final state (`checkConsistency`). Errors block the import; warnings are shown.
+  4. Summary before applying (new, updated, conflicts and warnings) and a choice between **Merge** and **Replace all** (the latter asks for confirmation).
+  5. Applied in a single transaction, with an **automatic prior backup** so it can be undone (`apply`).
+- **Soft delete**: records are never physically deleted. They are marked `deletedAt` so the deletion also reaches the other phone.
+
+### 5.8 Language
+- **Settings › Language**: Spanish (default) or English. The change applies immediately, without reloading.
+- **Per phone**: the preference is stored in `meta.language` (`readLanguage` / `saveLanguage`). It is neither exported nor merged, so each person can use their own language.
+- **Translated**: all interface text, labels for fixed values (types, statuses, subtypes, diet changes…), vet summaries and the .ics file. The short diet-change tags too: Otra/Other, −, 3×, FD/ED.
+- **Not translated**: anything the user types (names, notes, custom types). The predefined pets are created with Spanish names and can be renamed in the profile.
+- **Language-independent data**: the database and exported files store codes (`vaccine`, `healing`…), never translated text. A file exported in one language imports identically in the other.
+- **Formats**: dates, numbers and amounts use `Intl` with the current language (`es-ES` or `en-GB`; amounts always in euros).
+- **Implementation**: one dictionary per language (`src/i18n/es.ts` and `en.ts`) with the same keys. TypeScript forces English to have every Spanish key, and a test checks it too. No visible text is hard-coded in components.
+- **Adding a language** later means adding a dictionary and its entry in `LANGUAGES`.
+
+### 5.9 Compatibility between versions
+Everything recorded in v1 must be recoverable in v2 and v3. Rules:
+- **Every exported file carries `schemaVersion`**. A newer app accepts any older version; an older app rejects newer ones with a clear message.
+- **Additive changes**, such as a new table or an optional field with a default, break nothing: tables missing from an older file are treated as empty.
+- **Any other change** (renaming, changing the type of a field or making it required, splitting a table…) bumps `SCHEMA_VERSION` and adds a step to `MIGRATIONS` that converts version n into n+1. **Steps are never removed**: a v1 file is migrated by chaining steps up to the current version.
+- **The local database** follows the same logic with Dexie versions (`db.version(n).upgrade(...)`), so updating the app never loses stored data.
+- **Field names and enum values are never reused** with a different meaning. Record and pet ids are always preserved.
+- **Compatibility tests**: when each version is closed, a real exported file is kept as a sample (`samples/v1.json`, `v2.json`…). Automated tests check that all of them import and validate in the current version.
+- **Merging across versions**: both phones must run the same app version to merge. If not, the app asks to update the one that is behind.
+
+## 6. Data model
+
+The full definition is in `schema.ts`. Table overview:
+
+| Table | Purpose |
+|---|---|
+| `pets` | Profile, theme and meals per day |
+| `weights` | Weight records |
+| `reminders`, `completions` | Reminders and each completion (actual and scheduled date) |
+| `history` | Medical milestones and treatments with a period |
+| `dietVariants`, `variantFoods` | Diet variants and their food mix |
+| `dietSegments` | What was or will be eaten, as segments |
+| `supplements`, `supplementDosages` | Supplements (active or inactive) and their dosage history |
+| `photos` | Each pet's photo (base64, 512 px) |
+| `healthLogs`, `healthLogEvents` | Digestive, respiratory and other tracking |
+| `bodyMarks`, `bodyMarkNotes` | Lumps and wounds, with their notes |
+| `sittings` | Pet sitting (several pets per record) |
+| `policies`, `policyPeriods`, `expenses` | v2 |
+| `labs`, `labParameters`, `labTests`, `labResults` | v2 |
+| `meta` | `deviceId`, `lastSync`, `lastExport`, `language` (not exported) |
+
+**Conventions**: UUID, `createdAt`, `updatedAt` and `deletedAt` on every record. Dates `YYYY-MM-DD`, amounts in euro cents, food in grams. Nothing derived is stored.
+
+## 7. Development phases (v1)
+
+| Phase | Content | Done when… |
+|---|---|---|
+| 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) with the selector in Settings, seeding of the 5 pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language instantly |
+| 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
+| 2 | Reminders: form, list, filters, mark as done with shifting, calendar, .ics | Completing late shifts the series |
+| 3 | History: entries, ongoing treatments, short and extended summaries | The extended summary shows descriptions and latest dates |
+| 4 | Diet: variants, calendar, change sheet, supplements with dosages, total cost | An N-meal exception reverts to the previous variant on its own, and the total cost adds food and supplements |
+| 5 | Health tracking: events and body marks with silhouettes, zoom and drag | Marks show on the 4 views with their status colour |
+| 6 | Pet sitting | Instructions can be copied to send them |
+
+Each phase adds its texts in both languages. At the end of each phase: export a backup and test on the phone with the installed PWA. When v1 is closed, keep `samples/v1.json` (see §5.9).
+
+## 8. Next versions
+
+### v2 (web)
+- **Costs and insurance**: coverage with three states (covered, not covered or pending) plus the reimbursed amount. If the reimbursement is lower than the amount, it is shown as "partly covered". Summary with a "this pet / all pets" selector, and a policy with periods holding the yearly cost and the covered amount calculated from expenses.
+- **Lab tests**: with the complexity already defined (catalogue with aliases and unit conversions, range per laboratory, normalised view, table by parameter group, and prompt-based import with preview).
+- **Changes and suggestions** arising from real v1 usage.
+- Keeps the 5 predefined pets.
+- Imports v1 files without loss.
+
+### v3 (APK)
+- Packaged with Capacitor from the same code, with local notifications for reminders and better file access.
+- **Pets configured by import**: a file defines the pets (id, name, species and theme). The fixed list is removed, but the v1 and v2 ids are kept.
+- Imports v1 and v2 files without loss.
+
+## 9. Decisions taken
+- Main food in grams; supplements in any unit.
+- Supplements work like variants (active or inactive) and their cost is part of the total per meal, day and month.
+- Pet photos are uploaded from the profile and live in the database, not in the code.
+- Svelte 5 + Vite + TypeScript, with hash routing.
+- Code identifiers, stored values and the data model are always in English, even though the interface shows Spanish by default.
+- Interface in Spanish (default) and English, chosen in Settings and stored per phone. Data stores codes, not translated text.
+- English project name: "Pet Health Record"; repository `pet-health-record`. The repository's reference documentation is in English.
+- No alternation percentages: the calendar decides what is eaten.
+- Wound treatment is free text; its progress is followed with notes.
+- Reminders have no "advance notice" or calculation mode: the next date always counts from the actual date.
+- No severity in digestive events and no custom tracking types.
+- No active/resolved status in the history: active problems come from open tracking items and marks.
+- One insurance policy per pet.
+- 5 predefined pets with fixed ids in v1 and v2; pets configured by import in v3.
+- Exported files can be imported in any later version.
+- MIT licence (`LICENSE`).
+
+## 10. Deploying to GitHub Pages
+
+### Requirements
+- A GitHub account. With a free account, **GitHub Pages only publishes public repositories**. The code will be visible, but your data will not, because it lives on each phone (photos too, in the database). A private repository with Pages requires GitHub Pro.
+
+### Steps (one time)
+1. On GitHub, **New repository**: name `pet-health-record`, public, no template.
+2. Push the project: `git init`, `git add .`, `git commit -m "Phase 0"`, `git branch -M main`, `git remote add origin https://github.com/<your-user>/pet-health-record.git` and `git push -u origin main`. It can also be done from the website with **Add file › Upload files**.
+3. In the repository, **Settings › Pages › Build and deployment › Source: GitHub Actions**.
+4. The project includes `.github/workflows/deploy.yml` (below). Every pull request is type-checked, tested and built; every `push` to `main` is also published. Progress is shown in the **Actions** tab.
+5. The app is available at `https://<your-user>.github.io/pet-health-record/`.
+6. On each phone: open that address in **Chrome › ⋮ menu › Add to Home screen** (or "Install app"). From then on it works offline.
+
+### Project settings that make it work
+- `vite.config.ts`: `base: '/pet-health-record/'` (the repository name).
+- `vite-plugin-pwa`: relative `scope` and `start_url` (`'./'`) so the installed app works in that sub-folder.
+- Hash routing, so reloading a screen never returns a 404.
+
+### `.github/workflows/deploy.yml`
+```yaml
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  deploy:
+    # Pull requests are only built and tested; pushes to main are published.
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+### Updates
+Whenever a new version is published, the installed app downloads it in the background and shows a "New version available · Update" prompt (`registerType: 'prompt'` in `vite-plugin-pwa`). Data is untouched by updates: the migrations in §5.9 handle schema changes.

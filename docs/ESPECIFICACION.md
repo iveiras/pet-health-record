@@ -1,0 +1,301 @@
+# Pet Health Record (Cartilla de animales) · Especificación de desarrollo v1
+
+Versión del documento: 8 dic 2026 · Esquema de datos: `src/lib/schema.ts` (versión 1)
+Mockup de referencia: https://claude.ai/artifact/XnPFPGMWi6sF1g9NK4MqF2
+Versión en inglés (referencia del repositorio): `SPECIFICATION.md`
+
+## 1. Objetivo y contexto
+
+Aplicación web para el móvil que sirve de cartilla digital de 5 animales (3 gatos y 2 perros). Recoge el historial médico, los recordatorios, la dieta, los seguimientos de salud y el cuidado por terceros.
+
+- La usan **dos personas, cada una con su móvil**. No hay servidor: los datos se guardan en cada móvil y se sincronizan a mano exportando e importando un fichero JSON (por ejemplo, a través de Google Drive).
+- Primero se valida como **web instalable (PWA)** en la v1 y la v2. La v3 la empaqueta como APK con Capacitor sin rehacer el código.
+
+## 2. Versiones y alcance
+
+| v1 · web (PWA) | v2 · web (PWA) | v3 · APK |
+|---|---|---|
+| Inicio, fichas y peso | Costes y seguro | Empaquetado con Capacitor |
+| Recordatorios (lista, calendario y completar) | Analíticas (gráfico, tabla, importación con prompt, catálogo) | Notificaciones locales |
+| Historial médico (resumen corto y extendido) | Cambios y sugerencias que surjan del uso de la v1 | Animales configurables por importación (sin lista fija) |
+| Dieta (variantes y calendario) | | |
+| Seguimientos: digestivo, respiratorio, otros, bultos y heridas | | |
+| Cuidado por terceros | | |
+| Exportar, importar y fusionar entre dos móviles | | |
+| Interfaz en español e inglés | | |
+| **5 animales predefinidos** (3 gatos y 2 perros) | | |
+
+El esquema ya incluye las tablas de costes y analíticas, para no tener que migrar después. Esas pantallas no se construyen en la v1.
+
+**Animales predefinidos (v1 y v2)**: la app trae de serie 5 animales (Gato 1, Gato 2, Gato 3, Perro 1 y Perro 2) con **ids fijos** (`PREDEFINED_PETS` en `schema.ts`).
+- Al arrancar se crean los que falten (`seedPets`). No hay altas ni bajas.
+- El nombre, la raza y el resto de datos se editan en la ficha. La especie y el tema son fijos.
+- Los ids fijos son necesarios para la sincronización: así los dos móviles tienen los mismos animales y la fusión no los duplica.
+- Los animales semilla llevan una fecha de modificación antigua fija, de modo que cualquier edición real gane al fusionar.
+- En la v3 los animales dejarán de ser fijos y se configurarán importando un fichero. Los ids de la v1 seguirán siendo válidos, así que los datos no se pierden.
+
+## 3. Arquitectura
+
+- **Tecnología**: **Svelte 5** con Vite y TypeScript, como aplicación de una sola página (sin SvelteKit). Dexie sobre IndexedDB, Zod para validar, `vite-plugin-pwa` para que funcione offline e instalada, y Chart.js o uPlot para los gráficos.
+- **Por qué Svelte**: genera paquetes pequeños y rápidos en el móvil, necesita menos código repetitivo para formularios y listas, y encaja sin cambios con Capacitor para la APK de la v3. Vue habría servido igual; lo decisivo es mantener la lógica en `schema.ts`, independiente del framework.
+- **Rutas**: con almohadilla (`#/pet/…`), para que recargar cualquier pantalla funcione en GitHub Pages y luego en la APK.
+- **Capas**: pantallas → lógica de dominio (las funciones de `schema.ts`) → repositorio (único punto de acceso a Dexie) → IndexedDB.
+- **Organización**: una carpeta por módulo (`pets`, `weight`, `reminders`, `history`, `diet`, `health`, `sitting`, `backup`, `i18n`, y más adelante `costs` y `lab`).
+- **Alojamiento**: GitHub Pages, desplegado automáticamente con GitHub Actions (ver §10). Los datos nunca salen del móvil salvo cuando se exporta.
+- **Persistencia**: pedir `navigator.storage.persist()` al arrancar. Avisar si han pasado más de 15 días desde la última exportación.
+- **Tema y foto**: la paleta de cada animal es fija y se elige con el campo `theme`. La **foto se sube desde «Editar ficha»** y se guarda en la base de datos (tabla `photos`), no en el código. Así viaja en las copias a los dos móviles y no queda publicada en el repositorio. Sin foto se muestra la silueta de su especie.
+
+## 4. Navegación y diseño
+
+- **Barra inferior**: Inicio · Recordatorios · Cuidados · Ajustes. A cada animal se entra desde «Mis animales» en Inicio, y todas sus pantallas marcan Inicio como pestaña activa.
+- **Tema por animal**: en las pantallas de un animal, el fondo es pastel, el color de acento es el suyo y la cabecera muestra su foto y su nombre. En las vistas globales, cada animal se identifica con su color y su foto en etiquetas y filas. El color nunca es la única pista: siempre va acompañado del nombre.
+
+| Animal | Fondo | Acento |
+|---|---|---|
+| Gato 1 | `#FBE4DF` | `#9A3624` |
+| Gato 2 | `#E3EEFB` | `#204A8C` |
+| Gato 3 | `#EAE3F7` | `#52358F` |
+| Perro 1 | `#DDF0E6` | `#185A3D` |
+| Perro 2 | `#FCEFD0` | `#6F4700` |
+
+- **Accesibilidad**: zonas táctiles de al menos 44 px y contraste mínimo de 4,5:1 para el texto.
+
+## 5. Módulos y reglas de negocio
+
+### 5.1 Inicio, fichas y peso
+- **Inicio**: avatares de los 5 animales, recordatorios próximos y vencidos, y seguimientos abiertos.
+- **Ficha**: datos básicos, peso actual con minigráfico y accesos a historial, recordatorios, seguimientos, dieta y, en la v2, analíticas y costes. Los datos se pueden editar, pero el animal no se puede crear ni borrar (ver §2).
+- **Foto** (en «Editar ficha»): «Cambiar foto» abre la galería o la cámara del móvil. La imagen se recorta en cuadrado, se reduce a 512 px y se guarda como WebP (o JPEG si el navegador no codifica WebP) con calidad 0,8, unos 30–80 KB. Hay una foto viva por animal: al cambiarla se actualiza el mismo registro y «Quitar foto» lo marca como borrado.
+- **Peso**: gráfico de evolución por animal y **registro global** para anotar los pesos de varios animales a la vez. Los que se dejan vacíos se omiten.
+- Avisos (no bloquean): peso fuera de 0,2–120 kg, o dos pesos el mismo día.
+
+### 5.2 Recordatorios
+- **Campos**: nombre, tipo, animales, próxima fecha, repetición (o «solo una vez») y notas.
+- **Varios animales**: se crea un registro por animal, unidos por `groupId`, para que cada uno tenga su propio estado de «hecho».
+- **Tipos**: vacuna, antiparasitario, comida, coprológico, revisión, analítica y «Otro…». Con «Otro…» se escribe el nombre del tipo, que pasa a aparecer en los filtros.
+- **Filtros**: por animal y por tipo. Solo se muestran los tipos que ya existen.
+- **Completar**: se pide la fecha real de realización y se guarda junto a la programada. **La siguiente fecha es la fecha real más el intervalo**, así que un retraso o adelanto de N días desplaza toda la serie N días (`completeReminder`). Un recordatorio sin repetición queda inactivo.
+- Al completar uno de grupo, se pueden elegir qué animales del grupo lo hicieron.
+- **Vistas**: lista (vencidos y próximos, con los que vencen en 7 días resaltados) y calendario mensual con puntos de color por animal.
+- **Exportar a Google Calendar** (.ics) desde el menú ⋯, sin protagonismo.
+- **Formulario**: el mismo para crear y editar. Al editar se añaden las realizaciones anteriores y el botón de eliminar.
+
+### 5.3 Historial médico
+- **Entrada**: fecha, tipo (consulta, diagnóstico, tratamiento, vacuna, prueba, cirugía u otro), título, descripción, clínica y si es relevante.
+- **Tratamientos de varios días**: llevan además fecha de fin (`endDate`) y pauta. Mientras fecha ≤ hoy ≤ fin, se muestran como **En curso**.
+- **Lista**: tratamientos en curso arriba, y debajo la cronología con filtro por tipo y la opción «Solo relevantes».
+- **Resumen corto**: ficha, alergias, medicación crónica, problemas activos (los seguimientos y marcas sin cerrar), tratamientos en curso, hitos relevantes y último peso.
+- **Resumen extendido**: lo mismo, más la cronología completa **con la descripción de cada hito** y las **últimas fechas por tipo de recordatorio** (`lastDatesByType`).
+- Los dos resúmenes se pueden compartir como texto o PDF.
+
+### 5.4 Dieta
+- **Tomas al día**: se configuran por animal.
+- **Variante**: nombre, gramos por toma y alimentos con su % de mezcla, que debe sumar 100 %. Cada alimento lleva el precio y el tamaño del envase en gramos.
+- **Activas e inactivas**: una variante puede estar activa o inactiva. Las inactivas no se ofrecen en el calendario, pero conservan su historial y se pueden reactivar.
+- **Pantalla «Variantes»**: variantes activas e inactivas, cada una con su coste por toma y **su última toma** (`lastVariantDate`); suplementos activos e inactivos con **su última dosis** (`lastSupplementDate`); y la tabla de coste medio de los últimos 30 días.
+- **Calendario mensual**: cada día se colorea según la variante o variantes de sus tomas. Los días futuros planificados llevan borde discontinuo, los cambios llevan una etiqueta corta y se pueden superponer los eventos digestivos.
+- **Tocar un día** abre una hoja: desde qué toma, qué comió (variantes activas), un cambio opcional y hasta cuándo.
+  - **Día pasado**: se indica durante cuántas tomas, o «hasta hoy».
+  - **Día futuro**: hasta el siguiente cambio, o durante N tomas.
+- **Cambios** con su etiqueta: Otra comida (**Otra**), Menos cantidad (**−**), Repartida en 3 (**3×**), Fácil digestión (**FD**). Más una nota opcional.
+- **Modelo de tramos** (`DietSegment`, `resolveMeals`): cada anotación es un tramo «desde el día D, toma T, durante N tomas (o sin fin)». Para cada toma rige el tramo que empieza más tarde y la cubre. Cuando un tramo de N tomas se acaba, **vuelve a regir el anterior**, así que una excepción de unos días no obliga a reescribir la dieta habitual.
+- **Coste** (`totalCost`): tabla con filas Comida, Suplementos y **Total**, y columnas por toma, por día y por mes.
+  - Comida (`foodCost`): media de las tomas resueltas del periodo, sin contar las de «otra comida».
+  - Suplementos (`supplementsDailyCost`): media diaria de las pautas vigentes cada día del periodo.
+  - Por toma = por día ÷ tomas al día; por mes = por día × 30,44.
+- **Resumen de 30 días**: % de tomas de cada variante, tomas con cambios y coincidencias con eventos digestivos. Se presentan como coincidencia temporal, no como causa.
+- **Suplementos**, con el mismo concepto que las variantes:
+  - **Suplemento**: producto, unidad libre (cápsula, ml, sobre…), unidades por envase, precio del envase y si está activo o inactivo.
+  - **Pautas**: cada periodo con dosis y veces al día, desde y hasta. El **historial** de un suplemento es su lista de pautas.
+  - «Cambiar la pauta desde una fecha» cierra la vigente el día anterior y abre otra (`changeDosage`). Desactivar el suplemento cierra la pauta vigente con la fecha de hoy; reactivarlo abre una nueva.
+  - Pantalla «Editar suplemento»: datos del producto, pauta actual, historial de pautas y estado.
+
+### 5.5 Seguimientos
+El tipo se elige con un **desplegable**: Digestivo, Respiratorio, Otros, Bultos y Heridas.
+
+- **Digestivo, respiratorio y otros**: un seguimiento tiene inicio, fin y nota, y dentro, eventos con fecha, hora opcional, subtipo (vómito, diarrea, tos…) y nota. Se muestra un gráfico de eventos por mes.
+- **Bultos y heridas** comparten un único modelo, la **marca en el cuerpo** (`BodyMark` y `BodyMarkNote`):
+  - **Datos de la marca**: tipo (bulto o herida), ubicación en una de las 4 vistas (lateral izquierdo, lateral derecho, cenital e inferior), fecha de detección, tamaño inicial, descripción o causa, y tratamiento en texto libre.
+  - **Tipo editable**: si un animal tiene bultos y heridas, cada uno aparece en su propia lista.
+  - **Subtipos de herida**: corte, arañazo, mordedura, abrasión, quemadura, quirúrgica, reacción alérgica, auto-infligida u otra.
+  - **Ubicación**: se toca la silueta (de perro o gato, según la especie) para marcar un punto, que luego se ajusta con zoom y arrastre. Se guardan coordenadas relativas (0–1) a la plantilla.
+  - **Anotaciones**: fecha, texto («qué se hizo y cómo está») y estado. **El estado de la marca es el de su última anotación** (`bodyMarkStatus`).
+  - **Estados**: en heridas, abierta, en curación y cerrada. En bultos, en observación, en estudio (por ejemplo, con citología enviada) y extraído. Si no hay anotaciones, el estado inicial es «abierta» o «en observación».
+  - **Colores comunes** con leyenda en la lista y en la edición: rojo `#B42318` (abierta / en estudio), ámbar `#B45309` (en curación / en observación) y gris `#5A645F` (cerrada / extraído). Las marcas cerradas o extraídas se pueden ocultar.
+
+### 5.6 Cuidado por terceros
+- Menú propio en la barra inferior, con filtro por animal y por modalidad, separado en próximos y pasados.
+- **Registro**: animales a cargo, modalidad (a domicilio, estancia fuera o con nosotros), nombre y contacto del cuidador, fechas, **indicaciones particulares** y **observaciones durante el cuidado**.
+- En el detalle hay un botón para copiar las indicaciones y mandárselas al cuidador.
+
+### 5.7 Copias y sincronización entre dos móviles
+- **Exportar**: genera un JSON con `app`, `schemaVersion`, `exportedAt`, `deviceId`, `hash` (SHA-256 del contenido canónico) y `tables`. Se guarda en Drive o se comparte con el menú del sistema.
+- **Importar**:
+  1. Lectura y validación (`readFile`): formato, aplicación, versión (si es de una versión más nueva, se rechaza; si es más antigua, se migra), huella y validación de cada registro.
+  2. Simulación de la fusión (`planMerge`). Los registros se emparejan por UUID y gana el que tiene la fecha `updatedAt` más reciente. Si los dos móviles cambiaron el mismo registro desde la última sincronización, es un **conflicto** y se muestra para que el usuario elija.
+  3. Coherencia del estado final (`checkConsistency`). Los errores bloquean la importación y los avisos se muestran.
+  4. Resumen previo con nuevos, actualizados, conflictos y avisos, y elección entre **Fusionar** y **Reemplazar todo** (este último pide confirmación).
+  5. Aplicación en una sola transacción, con **copia previa automática** para poder deshacer (`apply`).
+- **Borrado lógico**: nunca se borra un registro físicamente. Se marca `deletedAt` para que el borrado también llegue al otro móvil.
+
+### 5.8 Idioma
+- **Ajustes › Idioma**: español (por defecto) o inglés. El cambio se aplica al momento, sin recargar.
+- **Por móvil**: la preferencia se guarda en `meta.language` (`readLanguage` / `saveLanguage`). No se exporta ni se fusiona, así que cada persona puede usar su idioma.
+- **Qué se traduce**: todos los textos de la interfaz, las etiquetas de los valores fijos (tipos, estados, subtipos, cambios de dieta…), los resúmenes para el veterinario y el fichero .ics. Las etiquetas cortas de los cambios de dieta también: Otra/Other, −, 3×, FD/ED.
+- **Qué no se traduce**: lo que escribe el usuario (nombres, notas, tipos personalizados). Los animales predefinidos se crean con nombres en español y se renombran en la ficha.
+- **Datos independientes del idioma**: la base de datos y los ficheros exportados guardan códigos (`vaccine`, `healing`…), nunca textos traducidos. Un fichero exportado en un idioma se importa igual en el otro.
+- **Formatos**: fechas, números e importes con `Intl` según el idioma (`es-ES` o `en-GB`; los importes siempre en euros).
+- **Implementación**: un diccionario por idioma (`src/i18n/es.ts` y `en.ts`) con las mismas claves. TypeScript obliga a que el inglés tenga todas las claves del español, y una prueba lo comprueba también. Ningún texto visible se escribe directamente en los componentes.
+- **Añadir un idioma** en el futuro es añadir un diccionario y su entrada en `LANGUAGES`.
+
+### 5.9 Compatibilidad entre versiones
+Lo registrado en la v1 tiene que poder recuperarse en la v2 y en la v3. Reglas:
+- **Todo fichero exportado lleva `schemaVersion`**. Una app más nueva acepta cualquier versión anterior y una más antigua rechaza las más nuevas, con un mensaje claro.
+- **Cambios aditivos**, como una tabla nueva o un campo opcional con valor por defecto, no rompen nada: las tablas que faltan en un fichero antiguo se toman como vacías.
+- **Cualquier otro cambio** (renombrar, cambiar el tipo o hacer obligatorio un campo, dividir una tabla…) sube `SCHEMA_VERSION` y añade un paso en `MIGRATIONS` que convierte la versión n en la n+1. **Los pasos nunca se borran**: un fichero de la v1 se migra encadenando pasos hasta la versión actual.
+- **La base de datos local** sigue la misma lógica con las versiones de Dexie (`db.version(n).upgrade(...)`), de modo que actualizar la app no pierde lo guardado.
+- **Nunca se reutilizan** nombres de campos ni valores de enumeraciones con otro significado. Los ids de registros y animales se conservan siempre.
+- **Pruebas de compatibilidad**: al cerrar cada versión se guarda un fichero exportado real como muestra (`samples/v1.json`, `v2.json`…). Las pruebas automáticas comprueban que todos se importan y validan en la versión actual.
+- **Fusión entre versiones**: los dos móviles deben tener la misma versión de la app para fusionar. Si no la tienen, la app pide actualizar el que va por detrás.
+
+## 6. Modelo de datos
+
+La definición completa está en `schema.ts`. Resumen de tablas:
+
+| Tabla | Para qué |
+|---|---|
+| `pets` | Ficha, tema y tomas al día |
+| `weights` | Registros de peso |
+| `reminders`, `completions` | Recordatorios y cada vez que se completan (fecha real y programada) |
+| `history` | Hitos médicos y tratamientos con periodo |
+| `dietVariants`, `variantFoods` | Variantes de dieta y su mezcla |
+| `dietSegments` | Qué se comió o se comerá, por tramos |
+| `supplements`, `supplementDosages` | Suplementos (activos o inactivos) y su historial de pautas |
+| `photos` | Foto de cada animal (base64, 512 px) |
+| `healthLogs`, `healthLogEvents` | Digestivo, respiratorio y otros |
+| `bodyMarks`, `bodyMarkNotes` | Bultos y heridas, con su registro de anotaciones |
+| `sittings` | Cuidado por terceros (varios animales por registro) |
+| `policies`, `policyPeriods`, `expenses` | Después de v1 |
+| `labs`, `labParameters`, `labTests`, `labResults` | Después de v1 |
+| `meta` | `deviceId`, `lastSync`, `lastExport`, `language` (no se exporta) |
+
+**Convenciones**: UUID, `createdAt`, `updatedAt` y `deletedAt` en todos los registros. Fechas `AAAA-MM-DD`, importes en céntimos, comida en gramos. Nada derivado se guarda.
+
+## 7. Fases de desarrollo (v1)
+
+| Fase | Contenido | Hecho cuando… |
+|---|---|---|
+| 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y selector en Ajustes, siembra de los 5 animales, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma al momento |
+| 1 | Ficha (editar datos y foto), peso (individual y global) | Los 5 animales con sus datos, foto y pesos, con gráfico; la foto llega al otro móvil al importar |
+| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics | Completar con retraso desplaza la serie |
+| 3 | Historial: entradas, tratamientos en curso, resúmenes corto y extendido | El resumen extendido muestra descripciones y últimas fechas |
+| 4 | Dieta: variantes, calendario, hoja de cambio, suplementos con pautas, coste total | Una excepción de N tomas vuelve sola a la variante anterior, y el coste total suma comida y suplementos |
+| 5 | Seguimientos: eventos y marcas en el cuerpo con siluetas, zoom y arrastre | Las marcas se ven en las 4 vistas con su color de estado |
+| 6 | Cuidado por terceros | Las indicaciones se copian para enviarlas |
+
+Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar una copia de seguridad y probar en el móvil instalado como PWA. Al cerrar la v1, guardar `samples/v1.json` (ver §5.9).
+
+## 8. Versiones siguientes
+
+### v2 (web)
+- **Costes y seguro**: cobertura con tres estados (cubierto, no cubierto o pendiente) más el importe reembolsado. Si el reembolso es menor que el importe, se muestra «cubierto en parte». Resumen con selector «este animal / todos», y póliza con periodos de coste anual y lo cubierto calculado a partir de los gastos.
+- **Analíticas**: con la complejidad ya definida (catálogo con alias y conversiones, rango por laboratorio, vista normalizada, tabla por grupos e importación con prompt y vista previa).
+- **Cambios y sugerencias** que surjan del uso real de la v1.
+- Sigue con los 5 animales predefinidos.
+- Importa sin pérdidas los ficheros de la v1.
+
+### v3 (APK)
+- Empaquetado con Capacitor a partir del mismo código, con notificaciones locales para los recordatorios y mejor acceso a ficheros.
+- **Animales configurables por importación**: un fichero define los animales (id, nombre, especie y tema). Se quita la lista fija, pero los ids de la v1 y la v2 se mantienen.
+- Importa sin pérdidas los ficheros de la v1 y la v2.
+
+## 9. Decisiones tomadas
+- Comida principal en gramos; suplementos en cualquier unidad.
+- Los suplementos funcionan como las variantes (activos o inactivos) y su coste entra en el total por toma, día y mes.
+- Las fotos de los animales se suben desde la ficha y viven en la base de datos, no en el código.
+- Svelte 5 + Vite + TypeScript, con rutas por almohadilla.
+- Nombres internos, código y modelo de datos siempre en inglés, aunque la interfaz aparezca en español por defecto.
+- Interfaz en español (por defecto) e inglés, elegible en Ajustes y guardada por móvil. Los datos guardan códigos, no textos traducidos.
+- Nombre del proyecto en inglés: «Pet Health Record»; repositorio `pet-health-record`. La documentación de referencia del repositorio está en inglés.
+- Sin porcentajes de alternancia: el calendario decide qué se come.
+- El tratamiento de las heridas es texto libre; su evolución se sigue con anotaciones.
+- En recordatorios no hay «aviso previo» ni modo de cálculo: siempre se cuenta desde la fecha real.
+- Sin gravedad en los eventos digestivos ni tipos de seguimiento personalizados.
+- Sin estado activo/resuelto en el historial: los problemas activos salen de los seguimientos y marcas abiertos.
+- Una póliza por animal.
+- 5 animales predefinidos con ids fijos en la v1 y la v2; animales configurables por importación en la v3.
+- Los ficheros exportados se pueden importar en cualquier versión posterior.
+- Licencia MIT (`LICENSE`).
+
+## 10. Despliegue en GitHub Pages
+
+### Qué hace falta
+- Una cuenta de GitHub. Con la cuenta gratuita, **GitHub Pages solo publica repositorios públicos**. El código será visible, pero tus datos no, porque viven en cada móvil (las fotos también, en la base de datos). Para un repositorio privado con Pages hace falta GitHub Pro.
+
+### Pasos (una sola vez)
+1. En GitHub, **New repository**: nombre `pet-health-record`, público, sin plantilla.
+2. Sube el proyecto: `git init`, `git add .`, `git commit -m "Fase 0"`, `git branch -M main`, `git remote add origin https://github.com/<tu-usuario>/pet-health-record.git` y `git push -u origin main`. También se puede hacer desde la web con **Add file › Upload files**.
+3. En el repositorio, **Settings › Pages › Build and deployment › Source: GitHub Actions**.
+4. El proyecto incluye `.github/workflows/deploy.yml` (abajo). Cada pull request se comprueba, se prueba y se compila; cada `push` a `main` además se publica. El progreso se ve en la pestaña **Actions**.
+5. La app queda en `https://<tu-usuario>.github.io/pet-health-record/`.
+6. En cada móvil: abre esa dirección en **Chrome › menú ⋮ › Añadir a pantalla de inicio** (o «Instalar aplicación»). Desde ahí funciona sin conexión.
+
+### Configuración del proyecto que lo hace posible
+- `vite.config.ts`: `base: '/pet-health-record/'` (el nombre del repositorio).
+- `vite-plugin-pwa`: `scope` y `start_url` relativos (`'./'`) para que la app instalada funcione en esa subcarpeta.
+- Rutas con almohadilla, para que recargar una pantalla no dé error 404.
+
+### `.github/workflows/deploy.yml`
+```yaml
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  deploy:
+    # Pull requests are only built and tested; pushes to main are published.
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+### Actualizaciones
+Cada vez que se publica una versión nueva, la app instalada la descarga en segundo plano y muestra un aviso «Hay una versión nueva · Actualizar» (`registerType: 'prompt'` en `vite-plugin-pwa`). Los datos no se tocan al actualizar: las migraciones de §5.9 se encargan de los cambios de esquema.

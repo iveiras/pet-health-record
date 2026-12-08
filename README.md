@@ -1,2 +1,86 @@
-# pet-health-record
-A mobile-first, offline web app (PWA) to keep the health record of the pets you live with.
+# Pet Health Record
+
+A mobile-first, offline web app (PWA) to keep the health record of the pets you live with: medical history, reminders, diet, health tracking and pet sitting. It syncs between two phones without any server, by exporting and importing a single JSON file.
+
+> **Status:** v1 in development. Phase 0 done (project, offline PWA, database, 5 predefined pets, navigation, Spanish/English, export / import / merge with undo). Next: Phase 1 (profile editing, photo and weight).
+
+## Features (v1)
+
+- **Pets and weight**: profile with photo, weight chart, and a global form to weigh every pet at once.
+- **Reminders**: vaccines, antiparasitics, food purchases, check-ups and custom types, for one or several pets. When a reminder is completed late or early, the whole series shifts accordingly. List and calendar views, plus optional export to Google Calendar (.ics).
+- **Medical history**: timeline with multi-day treatments (shown as *ongoing*), and short and extended summaries to share with a new vet.
+- **Diet**: food variants with their mix and cost, a calendar of what each pet ate or will eat (with exceptions such as smaller portions or easy-to-digest meals), supplements with dosage history, and the total cost per meal, day and month.
+- **Health tracking**: digestive and respiratory events, plus lumps and wounds marked on dog or cat body silhouettes (4 views), each with a log of notes and a colour-coded status.
+- **Pet sitting**: who looks after which pets, when and how, with instructions to share and observations during the stay.
+- **Backups and sync**: export and import with validation, a preview of the merge, conflict resolution and automatic undo.
+- **Languages**: Spanish (default) and English, selectable in Settings on each phone.
+
+## Roadmap
+
+| Version | Platform | Scope |
+|---|---|---|
+| v1 | Web (PWA) | Everything above, with 5 predefined pets (3 cats and 2 dogs) |
+| v2 | Web (PWA) | Costs and insurance, lab tests with charts and range comparison across laboratories, improvements from real use |
+| v3 | Android APK (Capacitor) | Local notifications, pets configured by import |
+
+Files exported from any version can always be imported in later versions.
+
+## Tech stack
+
+- [Svelte 5](https://svelte.dev/) + [Vite](https://vite.dev/) + TypeScript
+- [Dexie](https://dexie.org/) on IndexedDB for local storage
+- [Zod](https://zod.dev/) for data validation
+- [vite-plugin-pwa](https://vite-pwa-org.netlify.app/) for offline use and installation
+- Chart.js or uPlot for charts
+- GitHub Pages + GitHub Actions for hosting
+
+## Getting started
+
+Requires Node.js 22 or later.
+
+```bash
+npm install        # install dependencies
+npm run dev        # start the development server
+npm run check      # type-check Svelte and TypeScript
+npm test           # run the tests
+npm run build      # production build in dist/
+npm run preview    # serve the production build locally
+```
+
+## Deployment
+
+Every push to `main` is built and published to GitHub Pages by `.github/workflows/deploy.yml`. One-time setup: **Settings › Pages › Source: GitHub Actions**. The app is then available at `https://<your-user>.github.io/pet-health-record/` and can be installed on Android from Chrome with **Add to Home screen**. See section 10 of the specification for details.
+
+## Data and privacy
+
+- All data stays **on the phone**, in the browser's IndexedDB. There is no server, account or analytics.
+- Pet photos are stored in that same local database, never in this repository.
+- Syncing between two phones works by exporting a JSON file (for example to Google Drive) and importing it on the other phone. Each file carries a schema version and a SHA-256 hash, and is validated before anything changes.
+- Records are soft-deleted so deletions also reach the other phone.
+
+## Project structure
+
+```
+src/
+  lib/
+    schema.ts      data model, domain rules, export/import, merge, migrations
+    data.ts        repository (the only access to the database from screens)
+    backup.ts      export, import preview, apply and undo
+    i18n/          es.ts (source of truth) and en.ts
+    components/    shared UI
+  screens/         one Svelte component per screen
+tests/             Vitest (in-memory IndexedDB)
+docs/              specification (English and Spanish)
+```
+
+## Documentation
+
+- [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md): full v1 specification (scope, architecture, business rules, data model, phases, deployment).
+- [`docs/ESPECIFICACION.md`](docs/ESPECIFICACION.md): the same specification in Spanish.
+- [`src/lib/schema.ts`](src/lib/schema.ts): data schema, domain rules, export/import, merge and migrations.
+- [`CLAUDE.md`](CLAUDE.md): conventions for contributors and coding agents.
+- [Interface mockup](https://claude.ai/artifact/XnPFPGMWi6sF1g9NK4MqF2) (in Spanish; only visible to its owner).
+
+## Licence
+
+[MIT](LICENSE). The app is a personal tool with no medical or veterinary claims: it records information, it does not give advice.
