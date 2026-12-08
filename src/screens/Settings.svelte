@@ -1,0 +1,88 @@
+<script lang="ts">
+  import Icon from '../lib/components/Icon.svelte';
+  import { exportBackup, undoLastImport } from '../lib/backup';
+  import { metaQuery } from '../lib/data';
+  import { formatDateTime } from '../lib/format';
+  import { language, locale, setLanguage, t } from '../lib/i18n/index.svelte';
+  import { href } from '../lib/router.svelte';
+  import { SCHEMA_VERSION, LANGUAGES, type Language } from '../lib/schema';
+  import type { MessageKey } from '../lib/i18n/es';
+
+  const meta = metaQuery();
+  const LANGUAGE_NAMES: Record<Language, string> = { es: 'Español', en: 'English' };
+
+  let message = $state<{ key: MessageKey; kind: 'ok' | 'error' } | null>(null);
+  let busy = $state(false);
+
+  async function onExport() {
+    busy = true;
+    message = null;
+    try {
+      const outcome = await exportBackup();
+      message = outcome === 'cancelled' ? { key: 'export.cancelled', kind: 'error' } : { key: 'export.done', kind: 'ok' };
+    } catch {
+      message = { key: 'export.failed', kind: 'error' };
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function onUndo() {
+    busy = true;
+    if (await undoLastImport()) message = { key: 'settings.undone', kind: 'ok' };
+    busy = false;
+  }
+</script>
+
+<main class="page">
+  <h1>{t('settings.title')}</h1>
+
+  <h2 class="section">{t('settings.language')}</h2>
+  <div class="seg" role="group" aria-label={t('settings.language')}>
+    {#each LANGUAGES as l (l)}
+      <button type="button" lang={l} aria-pressed={language() === l} onclick={() => setLanguage(l)}>{LANGUAGE_NAMES[l]}</button>
+    {/each}
+  </div>
+  <p class="note">{t('settings.languageNote')}</p>
+
+  <h2 class="section">{t('settings.backup')}</h2>
+  <div class="list">
+    <div class="row">
+      <span class="label">{t('settings.lastExport')}</span>
+      <span class="value">{$meta?.lastExport ? formatDateTime($meta.lastExport, locale()) : t('common.never')}</span>
+    </div>
+  </div>
+  <div class="actions">
+    <button type="button" class="btn primary" onclick={onExport} disabled={busy}><Icon name="share" size={20} />{t('settings.export')}</button>
+    <a class="btn" href={href.import}><Icon name="upload" size={20} />{t('settings.import')}</a>
+    {#if $meta?.undoAt}
+      <button type="button" class="btn" onclick={onUndo} disabled={busy}>
+        <Icon name="undo" size={20} />{t('settings.undo')}
+      </button>
+      <p class="note">{t('settings.undoFrom', { date: formatDateTime($meta.undoAt, locale()) })}</p>
+    {/if}
+  </div>
+  {#if message}
+    <p class="msg {message.kind === 'ok' ? 'status-ok' : 'status-error'}" role="status">{t(message.key)}</p>
+  {/if}
+  <p class="note">{t('settings.backupNote')}</p>
+
+  <h2 class="section">{t('settings.about')}</h2>
+  <div class="list">
+    <div class="row"><span class="label">{t('settings.version')}</span><span class="value">{__APP_VERSION__}</span></div>
+    <div class="row"><span class="label">{t('settings.schemaVersion')}</span><span class="value">{SCHEMA_VERSION}</span></div>
+    <div class="row"><span class="label">{t('settings.device')}</span><span class="value mono">{$meta?.deviceId?.slice(0, 8) ?? ''}</span></div>
+  </div>
+</main>
+
+<style>
+  .actions {
+    margin-top: 10px;
+  }
+  .msg {
+    margin: 10px 0 0;
+  }
+  .mono {
+    font-family: ui-monospace, monospace;
+  }
+</style>

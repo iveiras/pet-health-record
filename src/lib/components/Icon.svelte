@@ -1,0 +1,32 @@
+<script lang="ts">
+  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock';
+  let { name, size = 24 }: { name: Name; size?: number } = $props();
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {#if name === 'home'}
+    <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+  {:else if name === 'calendar'}
+    <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" />
+  {:else if name === 'users'}
+    <circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.5" /><path d="M15.5 14.2c2.9.2 5.5 2.6 5.5 5.8" />
+  {:else if name === 'settings'}
+    <path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" />
+  {:else if name === 'back'}
+    <path d="M15 5l-7 7 7 7" />
+  {:else if name === 'chevron'}
+    <path d="M9 5l7 7-7 7" />
+  {:else if name === 'share'}
+    <path d="M12 15V3M7 8l5-5 5 5" /><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+  {:else if name === 'upload'}
+    <path d="M12 3v12M7 10l5 5 5-5" /><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
+  {:else if name === 'check'}
+    <path d="M5 12l5 5 9-10" />
+  {:else if name === 'alert'}
+    <path d="M12 3l10 18H2z" /><path d="M12 10v4M12 17.5v.01" />
+  {:else if name === 'undo'}
+    <path d="M9 14L4 9l5-5" /><path d="M4 9h11a5 5 0 0 1 0 10h-3" />
+  {:else if name === 'clock'}
+    <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+  {/if}
+</svg>
