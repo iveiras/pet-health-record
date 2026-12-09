@@ -1,15 +1,15 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
+  import KgInput from '../lib/components/KgInput.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
-  import { addWeights, allWeightsQuery, latestWeightsQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
+  import { addWeights, allWeightsQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
   import { formatDate, formatKg } from '../lib/format';
   import { locale, t, tMaybe } from '../lib/i18n/index.svelte';
   import { back, href } from '../lib/router.svelte';
-  import { parseKg, today, weightWarnings } from '../lib/schema';
+  import { lastWeightBefore, parseKg, today, weightWarnings } from '../lib/schema';
 
   const pets = petsQuery();
   const photos = photosQuery();
-  const latest = latestWeightsQuery();
   const all = allWeightsQuery();
 
   let date = $state(today());
@@ -25,6 +25,8 @@
       const kg = text ? parseKg(text) : null;
       return {
         pet: p,
+        // Previewed in the empty field; copied in only when the user taps it.
+        last: dateError ? null : lastWeightBefore($all ?? [], p.id, date),
         empty: !text,
         kg,
         invalid: !!text && kg === null,
@@ -66,27 +68,24 @@
 
     <ul class="pets">
       {#each rows as r (r.pet.id)}
-        {@const last = $latest?.get(r.pet.id)}
         <li data-pet-theme={r.pet.theme}>
           <label class="pet-row" for="kg-{r.pet.id}">
             <PetAvatar pet={r.pet} photo={photoSrc($photos?.get(r.pet.id))} size={40} />
             <span class="who">
               <span class="name">{r.pet.name}</span>
               <span class="sub">
-                {last
-                  ? t('weights.last', { kg: `${formatKg(last.kg, locale())} kg`, date: formatDate(last.date, locale(), { day: 'numeric', month: 'short' }) })
+                {r.last
+                  ? t('weights.last', { kg: `${formatKg(r.last.kg, locale())} kg`, date: formatDate(r.last.date, locale(), { day: 'numeric', month: 'short' }) })
                   : t('weights.lastNone')}
               </span>
             </span>
           </label>
           <span class="kg">
-            <input
+            <KgInput
               id="kg-{r.pet.id}"
               class="input"
               bind:value={values[r.pet.id]}
-              inputmode="decimal"
-              autocomplete="off"
-              placeholder="—"
+              draftKg={r.last?.kg ?? null}
               aria-invalid={r.invalid}
               aria-describedby="msg-{r.pet.id}"
             />
@@ -154,7 +153,7 @@
     align-items: center;
     gap: 6px;
   }
-  .kg .input {
+  .kg :global(.input) {
     width: 84px;
     text-align: right;
     padding: 0 10px;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import KgInput from '../lib/components/KgInput.svelte';
   import { deleteWeight, getWeight, petQuery, saveWeight, weightsQuery } from '../lib/data';
   import { formatDate, formatKg } from '../lib/format';
   import { locale, t, tMaybe } from '../lib/i18n/index.svelte';
@@ -21,8 +22,6 @@
   let saving = $state(false);
   let saveError = $state(false);
   let confirmDelete = $state(false);
-  // New entries start from the last weight before the chosen date, until the user types.
-  let kgTouched = $state(false);
 
   onMount(async () => {
     if (weightId) {
@@ -37,10 +36,8 @@
     loaded = true;
   });
 
-  const draft = $derived(weightId || kgTouched || !loaded || !date ? null : lastWeightBefore($weights ?? [], id, date));
-  $effect(() => {
-    if (!weightId && !kgTouched && loaded) kgText = draft ? formatKg(draft.kg, locale()) : '';
-  });
+  // New entries preview the last weight before the chosen date; tapping the field copies it.
+  const draft = $derived(weightId || !loaded || !date ? null : lastWeightBefore($weights ?? [], id, date));
 
   const kg = $derived(parseKg(kgText));
   const kgError = $derived(kg === null);
@@ -91,16 +88,7 @@
         </label>
         <label class="field">
           <span>{t('weight.kg')}</span>
-          <input
-            bind:value={kgText}
-            inputmode="decimal"
-            autocomplete="off"
-            placeholder={formatKg(4.5, locale())}
-            aria-invalid={submitted && kgError}
-            aria-describedby="kg-draft"
-            oninput={() => (kgTouched = true)}
-            onfocus={(e) => draft && e.currentTarget.select()}
-          />
+          <KgInput bind:value={kgText} draftKg={draft?.kg ?? null} aria-invalid={submitted && kgError} aria-describedby="kg-draft" />
         </label>
       </div>
       {#if draft}

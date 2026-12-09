@@ -40,6 +40,13 @@ button {
   cursor: pointer;
 }
 
+/* Placeholders also preview real values (the last weight), so they must stay readable. */
+::placeholder {
+  color: var(--muted);
+  font-style: italic;
+  opacity: 1;
+}
+
 a {
   color: inherit;
 }
