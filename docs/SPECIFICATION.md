@@ -25,6 +25,7 @@ A mobile-first web app that works as a digital health record for 5 pets (3 cats 
 | Pet sitting | | |
 | Export, import and merge between two phones | | |
 | Interface in Spanish and English | | |
+| Light, dark or system appearance | | |
 | **5 predefined pets** (3 cats and 2 dogs) | | |
 
 The schema already includes the cost and lab-test tables so no migration is needed later. Those screens are not built in v1.
@@ -45,20 +46,22 @@ The schema already includes the cost and lab-test tables so no migration is need
 - **Structure**: one folder per module (`pets`, `weight`, `reminders`, `history`, `diet`, `health`, `sitting`, `backup`, `i18n`, and later `costs` and `lab`).
 - **Hosting**: GitHub Pages, deployed automatically with GitHub Actions (see §10). Data never leaves the phone except when exported.
 - **Persistence**: request `navigator.storage.persist()` at start-up. Warn if more than 15 days have passed since the last export.
-- **Theme and photo**: each pet's colour palette is fixed and chosen through the `theme` field. The **photo is uploaded from "Edit profile"** and stored in the database (`photos` table), not in the code. That way it travels in backups to both phones and is never published in the repository. Without a photo, the species silhouette is shown.
+- **Theme and photo**: each pet's colour palette (light and dark) is fixed and chosen through the `theme` field. The **photo is uploaded from "Edit profile"** and stored in the database (`photos` table), not in the code. That way it travels in backups to both phones and is never published in the repository. Without a photo, the species silhouette is shown.
 
 ## 4. Navigation and design
 
 - **Bottom bar**: Home · Reminders · Pet sitting · Settings. Each pet is opened from "My pets" on Home, and all its screens show Home as the active tab.
 - **Per-pet theme**: on a pet's screens the background is pastel, the accent colour is the pet's own and the header shows its photo and name. In global views, each pet is identified by its colour and photo in tags and rows. Colour is never the only cue: the name is always shown too.
 
-| Pet | Background | Accent |
-|---|---|---|
-| Gato 1 | `#FBE4DF` | `#9A3624` |
-| Gato 2 | `#E3EEFB` | `#204A8C` |
-| Gato 3 | `#EAE3F7` | `#52358F` |
-| Perro 1 | `#DDF0E6` | `#185A3D` |
-| Perro 2 | `#FCEFD0` | `#6F4700` |
+| Pet | Light background | Light accent | Dark background | Dark accent |
+|---|---|---|---|---|
+| Gato 1 | `#FBE4DF` | `#9A3624` | `#2A1D1A` | `#F4A592` |
+| Gato 2 | `#E3EEFB` | `#204A8C` | `#171F2B` | `#A3C4F3` |
+| Gato 3 | `#EAE3F7` | `#52358F` | `#201B2A` | `#C6B6F2` |
+| Perro 1 | `#DDF0E6` | `#185A3D` | `#15221C` | `#8FD3B0` |
+| Perro 2 | `#FCEFD0` | `#6F4700` | `#29220F` | `#F2CC74` |
+
+All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`; a test checks WCAG AA contrast for every text/background pair in both modes.
 
 - **Accessibility**: touch targets of at least 44 px and text contrast of at least 4.5:1.
 
@@ -150,7 +153,14 @@ The type is chosen from a **drop-down**: Digestive, Respiratory, Other, Lumps an
 - **Implementation**: one dictionary per language (`src/i18n/es.ts` and `en.ts`) with the same keys. TypeScript forces English to have every Spanish key, and a test checks it too. No visible text is hard-coded in components.
 - **Adding a language** later means adding a dictionary and its entry in `LANGUAGES`.
 
-### 5.9 Compatibility between versions
+### 5.9 Appearance
+- **Settings › Appearance**: System (default), Light or Dark. "System" follows the phone's or browser's light/dark setting and changes with it, without reloading.
+- **Per phone**, like the language: stored in `meta.appearance` (`readAppearance` / `saveAppearance`), neither exported nor merged. It is mirrored in `localStorage` only so `index.html` can apply it before the first paint, avoiding a white flash in dark mode.
+- **Every screen has both palettes**: the app palette and each pet's palette exist in light and dark (§4). Dark pet screens keep the pet's identity with a dark tinted background and a light accent.
+- **Implementation**: colour tokens are CSS custom properties built with `light-dark()` from `src/lib/themes.ts`; the choice only changes `color-scheme` on the root element. The browser/status bar colour (`theme-color`) follows the current screen and mode.
+- **Older browsers** without `light-dark()` (Chrome < 123, Safari < 17.5) show the light palette.
+
+### 5.10 Compatibility between versions
 Everything recorded in v1 must be recoverable in v2 and v3. Rules:
 - **Every exported file carries `schemaVersion`**. A newer app accepts any older version; an older app rejects newer ones with a clear message.
 - **Additive changes**, such as a new table or an optional field with a default, break nothing: tables missing from an older file are treated as empty.
@@ -179,7 +189,7 @@ The full definition is in `schema.ts`. Table overview:
 | `sittings` | Pet sitting (several pets per record) |
 | `policies`, `policyPeriods`, `expenses` | v2 |
 | `labs`, `labParameters`, `labTests`, `labResults` | v2 |
-| `meta` | `deviceId`, `lastSync`, `lastExport`, `language` (not exported) |
+| `meta` | `deviceId`, `lastSync`, `lastExport`, `language`, `appearance` (not exported) |
 
 **Conventions**: UUID, `createdAt`, `updatedAt` and `deletedAt` on every record. Dates `YYYY-MM-DD`, amounts in euro cents, food in grams. Nothing derived is stored.
 
@@ -187,7 +197,7 @@ The full definition is in `schema.ts`. Table overview:
 
 | Phase | Content | Done when… |
 |---|---|---|
-| 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) with the selector in Settings, seeding of the 5 pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language instantly |
+| 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) and appearance (system/light/dark) with their selectors in Settings, seeding of the 5 pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language and light/dark mode instantly |
 | 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
 | 2 | Reminders: form, list, filters, mark as done with shifting, calendar, .ics | Completing late shifts the series |
 | 3 | History: entries, ongoing treatments, short and extended summaries | The extended summary shows descriptions and latest dates |
@@ -195,7 +205,7 @@ The full definition is in `schema.ts`. Table overview:
 | 5 | Health tracking: events and body marks with silhouettes, zoom and drag | Marks show on the 4 views with their status colour |
 | 6 | Pet sitting | Instructions can be copied to send them |
 
-Each phase adds its texts in both languages. At the end of each phase: export a backup and test on the phone with the installed PWA. When v1 is closed, keep `samples/v1.json` (see §5.9).
+Each phase adds its texts in both languages. At the end of each phase: export a backup and test on the phone with the installed PWA. When v1 is closed, keep `samples/v1.json` (see §5.10).
 
 ## 8. Next versions
 
@@ -218,6 +228,7 @@ Each phase adds its texts in both languages. At the end of each phase: export a 
 - Svelte 5 + Vite + TypeScript, with hash routing.
 - Code identifiers, stored values and the data model are always in English, even though the interface shows Spanish by default.
 - Interface in Spanish (default) and English, chosen in Settings and stored per phone. Data stores codes, not translated text.
+- Appearance: System (default), Light or Dark, chosen in Settings and stored per phone; every palette exists in both modes.
 - English project name: "Pet Health Record"; repository `pet-health-record`. The repository's reference documentation is in English.
 - No alternation percentages: the calendar decides what is eaten.
 - Wound treatment is free text; its progress is followed with notes.
@@ -300,4 +311,4 @@ jobs:
 ```
 
 ### Updates
-Whenever a new version is published, the installed app downloads it in the background and shows a "New version available · Update" prompt (`registerType: 'prompt'` in `vite-plugin-pwa`). Data is untouched by updates: the migrations in §5.9 handle schema changes.
+Whenever a new version is published, the installed app downloads it in the background and shows a "New version available · Update" prompt (`registerType: 'prompt'` in `vite-plugin-pwa`). Data is untouched by updates: the migrations in §5.10 handle schema changes.

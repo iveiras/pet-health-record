@@ -22,8 +22,8 @@
     z-index: 30;
     max-width: 536px;
     margin: 0 auto;
-    background: var(--ink);
-    color: #fff;
+    background: var(--toast-bg);
+    color: var(--toast-ink);
     border-radius: 14px;
     padding: 12px 14px;
     display: flex;
@@ -46,10 +46,10 @@
   }
   .later {
     background: transparent;
-    color: #fff;
+    color: var(--toast-ink);
   }
   .go {
-    background: #fff;
-    color: var(--ink);
+    background: var(--toast-ink);
+    color: var(--toast-bg);
   }
 </style>

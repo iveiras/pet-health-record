@@ -1,20 +1,115 @@
-/** Fixed colour palette per pet theme (see the specification, section 4). */
-export type Palette = { bg: string; soft: string; accent: string };
+/**
+ * Colour tokens for light and dark mode (see the specification, sections 4 and 5.9).
+ * This file is the single source of truth: `themeCss()` turns it into CSS custom
+ * properties using `light-dark()`, so the browser picks the right value from the
+ * `color-scheme` chosen in Settings (light, dark or follow the system).
+ * A test checks WCAG contrast for every combination.
+ */
+export const MODES = ['light', 'dark'] as const;
+export type Mode = (typeof MODES)[number];
 
-export const APP_PALETTE: Palette = { bg: '#F7F5F0', soft: '#E3F0ED', accent: '#1F7A6B' };
-
-export const THEMES: Record<string, Palette> = {
-  cat1: { bg: '#FBE4DF', soft: '#F5C4BA', accent: '#9A3624' },
-  cat2: { bg: '#E3EEFB', soft: '#BDD6F4', accent: '#204A8C' },
-  cat3: { bg: '#EAE3F7', soft: '#D0C2EE', accent: '#52358F' },
-  dog1: { bg: '#DDF0E6', soft: '#B7DEC9', accent: '#185A3D' },
-  dog2: { bg: '#FCEFD0', soft: '#F6DB9B', accent: '#6F4700' },
+export type AppTokens = {
+  bg: string;
+  surface: string;
+  ink: string;
+  muted: string;
+  border: string;
+  soft: string;
+  accent: string;
+  onAccent: string; // text on accent-coloured buttons
+  danger: string;
+  warning: string;
+  segBg: string;
+  segActive: string;
+  navBg: string;
+  bannerBg: string;
+  bannerBorder: string;
+  bannerLink: string;
+  errorBg: string;
+  errorBorder: string;
+  warningBg: string;
+  warningBorder: string;
+  toastBg: string;
+  toastInk: string;
 };
 
-export const palette = (theme: string | undefined) => (theme && THEMES[theme]) || APP_PALETTE;
-
-/** CSS custom properties for a themed container. */
-export const themeStyle = (theme: string | undefined) => {
-  const p = palette(theme);
-  return `--bg:${p.bg};--soft:${p.soft};--accent:${p.accent}`;
+export const APP: Record<Mode, AppTokens> = {
+  light: {
+    bg: '#F7F5F0',
+    surface: '#FFFFFF',
+    ink: '#1F2A27',
+    muted: '#5A645F',
+    border: '#E4E0D8',
+    soft: '#E3F0ED',
+    accent: '#1F7A6B',
+    onAccent: '#FFFFFF',
+    danger: '#B42318',
+    warning: '#A04A07',
+    segBg: '#ECE8DF',
+    segActive: '#FFFFFF',
+    navBg: '#FFFFFF',
+    bannerBg: '#FDF0DD',
+    bannerBorder: '#F1D6A8',
+    bannerLink: '#7A4B00',
+    errorBg: '#FDF1F0',
+    errorBorder: '#F3C1BC',
+    warningBg: '#FDF6EA',
+    warningBorder: '#F1D6A8',
+    toastBg: '#1F2A27',
+    toastInk: '#FFFFFF',
+  },
+  dark: {
+    bg: '#121615',
+    surface: '#1C2220',
+    ink: '#E6EBE8',
+    muted: '#A2ACA7',
+    border: '#313937',
+    soft: '#1E3832',
+    accent: '#5FC4AF',
+    onAccent: '#0E1F1B',
+    danger: '#F28B82',
+    warning: '#F2B05E',
+    segBg: '#262D2A',
+    segActive: '#3A4440',
+    navBg: '#1C2220',
+    bannerBg: '#33270F',
+    bannerBorder: '#5C4518',
+    bannerLink: '#F2C46B',
+    errorBg: '#3A1D1B',
+    errorBorder: '#6B302B',
+    warningBg: '#33270F',
+    warningBorder: '#5C4518',
+    toastBg: '#E6EBE8',
+    toastInk: '#121615',
+  },
 };
+
+/** Per-pet palette: page background, avatar background and accent. */
+export type PetPalette = { bg: string; soft: string; accent: string };
+
+export const PET_THEMES: Record<string, Record<Mode, PetPalette>> = {
+  cat1: { light: { bg: '#FBE4DF', soft: '#F5C4BA', accent: '#9A3624' }, dark: { bg: '#2A1D1A', soft: '#5A2E25', accent: '#F4A592' } },
+  cat2: { light: { bg: '#E3EEFB', soft: '#BDD6F4', accent: '#204A8C' }, dark: { bg: '#171F2B', soft: '#26406A', accent: '#A3C4F3' } },
+  cat3: { light: { bg: '#EAE3F7', soft: '#D0C2EE', accent: '#52358F' }, dark: { bg: '#201B2A', soft: '#3D3063', accent: '#C6B6F2' } },
+  dog1: { light: { bg: '#DDF0E6', soft: '#B7DEC9', accent: '#185A3D' }, dark: { bg: '#15221C', soft: '#24493A', accent: '#8FD3B0' } },
+  dog2: { light: { bg: '#FCEFD0', soft: '#F6DB9B', accent: '#6F4700' }, dark: { bg: '#29220F', soft: '#5A4614', accent: '#F2CC74' } },
+};
+
+const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+const pair = (l: string, d: string) => `light-dark(${l}, ${d})`;
+
+/**
+ * CSS for the app tokens (on :root) and one rule per pet theme ([data-pet-theme]).
+ * Browsers without `light-dark()` (Chrome < 123, Safari < 17.5) get the light palette.
+ */
+export function themeCss(supportsLightDark = true): string {
+  const v = supportsLightDark ? pair : (l: string) => l;
+  const app = (Object.keys(APP.light) as (keyof AppTokens)[]).map((k) => `--${kebab(k)}:${v(APP.light[k], APP.dark[k])};`).join('');
+  const pets = Object.entries(PET_THEMES)
+    .map(([name, p]) => `[data-pet-theme='${name}']{` + (Object.keys(p.light) as (keyof PetPalette)[]).map((k) => `--${k}:${v(p.light[k], p.dark[k])};`).join('') + '}')
+    .join('');
+  return `:root{${app}}${pets}`;
+}
+
+/** Background colour for the browser/status bar (`<meta name="theme-color">`). */
+export const barColor = (mode: Mode, theme?: string) => (theme && PET_THEMES[theme] ? PET_THEMES[theme][mode].bg : APP[mode].bg);

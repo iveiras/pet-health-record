@@ -32,7 +32,7 @@
     display: flex;
     height: calc(var(--nav-h) + env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
-    background: #fff;
+    background: var(--nav-bg);
     border-top: 1px solid var(--border);
   }
   a {

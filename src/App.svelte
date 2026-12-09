@@ -4,7 +4,7 @@
   import UpdatePrompt from './lib/components/UpdatePrompt.svelte';
   import { petsQuery } from './lib/data';
   import { currentRoute, startRouter, tabOf } from './lib/router.svelte';
-  import { themeStyle } from './lib/themes';
+  import { updateBarColor } from './lib/appearance.svelte';
   import Home from './screens/Home.svelte';
   import Import from './screens/Import.svelte';
   import PetProfile from './screens/PetProfile.svelte';
@@ -17,9 +17,10 @@
   const route = $derived(currentRoute());
   // Pet screens take the pet's palette; everything else uses the app palette.
   const theme = $derived(route.name === 'pet' ? $pets?.find((p) => p.id === route.id)?.theme : undefined);
+  $effect(() => updateBarColor(theme));
 </script>
 
-<div class="app" style={themeStyle(theme)}>
+<div class="app" data-pet-theme={theme}>
   {#if route.name === 'home'}
     <Home />
   {:else if route.name === 'pet'}

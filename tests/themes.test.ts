@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { APP, MODES, PET_THEMES, themeCss, type AppTokens } from '../src/lib/themes';
+import { PREDEFINED_PETS } from '../src/lib/schema';
+
+/** WCAG 2.x contrast ratio between two #RRGGBB colours. */
+function contrast(a: string, b: string) {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+
+const TEXT = 4.5; // normal text
+const GRAPHIC = 3; // icons and silhouettes
+
+/** [foreground, background, minimum] pairs that appear on screen. */
+const PAIRS: [keyof AppTokens, keyof AppTokens, number][] = [
+  ['ink', 'bg', TEXT], ['ink', 'surface', TEXT], ['muted', 'bg', TEXT], ['muted', 'surface', TEXT],
+  ['accent', 'bg', TEXT], ['accent', 'surface', TEXT], ['accent', 'navBg', TEXT], ['muted', 'navBg', TEXT],
+  ['onAccent', 'accent', TEXT], ['ink', 'segActive', TEXT], ['muted', 'segBg', TEXT],
+  ['danger', 'surface', TEXT], ['danger', 'errorBg', TEXT], ['ink', 'errorBg', TEXT],
+  ['warning', 'surface', TEXT], ['warning', 'warningBg', TEXT], ['ink', 'warningBg', TEXT],
+  ['ink', 'bannerBg', TEXT], ['bannerLink', 'bannerBg', TEXT], ['toastInk', 'toastBg', TEXT],
+];
+
+describe('colour contrast (WCAG AA)', () => {
+  for (const mode of MODES) {
+    const app = APP[mode];
+    it(`app palette, ${mode}`, () => {
+      for (const [fg, bg, min] of PAIRS) expect(contrast(app[fg], app[bg]), `${mode}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
+    });
+    for (const [name, themes] of Object.entries(PET_THEMES)) {
+      it(`pet theme ${name}, ${mode}`, () => {
+        // A pet screen is the app palette with the pet's bg, soft and accent on top.
+        const t = { ...app, ...themes[mode] };
+        for (const [fg, bg, min] of PAIRS) expect(contrast(t[fg], t[bg]), `${name} ${mode}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
+        expect(contrast(t.accent, t.soft), `${name} ${mode}: silhouette on avatar`).toBeGreaterThanOrEqual(GRAPHIC);
+      });
+    }
+  }
+});
+
+describe('theme definitions', () => {
+  it('cover every predefined pet', () => {
+    for (const p of PREDEFINED_PETS) expect(PET_THEMES).toHaveProperty(p.theme);
+  });
+  it('produce CSS with light-dark() for every token', () => {
+    const css = themeCss();
+    expect(css).toContain('--on-accent:light-dark(#FFFFFF, #0E1F1B)');
+    expect(css).toContain("[data-pet-theme='dog2']{--bg:light-dark(#FCEFD0, #29220F)");
+  });
+});

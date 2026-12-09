@@ -413,7 +413,7 @@ db.version(1).stores({
   labParameters: 'id, group, *aliases, updatedAt',
   labTests: 'id, [petId+date], updatedAt',
   labResults: 'id, labTestId, parameterId, updatedAt',
-  meta: 'key', // deviceId, lastSync, lastExport, language (not exported)
+  meta: 'key', // deviceId, lastSync, lastExport, language, appearance (not exported)
 });
 
 /* ───────────────────────── Interface language ─────────────────────────
@@ -431,6 +431,20 @@ export async function readLanguage(): Promise<Language> {
   return (LANGUAGES as readonly string[]).includes(m?.value as string) ? (m!.value as Language) : DEFAULT_LANGUAGE;
 }
 export const saveLanguage = (l: Language) => db.meta.put({ key: 'language', value: l });
+
+/* ───────────────────────── Appearance ─────────────────────────
+ * Light, dark or follow the system. Per-phone preference like the language:
+ * stored in `meta`, neither exported nor merged.
+ */
+export const APPEARANCES = ['system', 'light', 'dark'] as const;
+export type Appearance = (typeof APPEARANCES)[number];
+export const DEFAULT_APPEARANCE: Appearance = 'system';
+
+export async function readAppearance(): Promise<Appearance> {
+  const m = await db.meta.get('appearance');
+  return (APPEARANCES as readonly string[]).includes(m?.value as string) ? (m!.value as Appearance) : DEFAULT_APPEARANCE;
+}
+export const saveAppearance = (a: Appearance) => db.meta.put({ key: 'appearance', value: a });
 
 export const now = () => new Date().toISOString();
 export const newRecord = () => ({

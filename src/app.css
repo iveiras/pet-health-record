@@ -1,17 +1,16 @@
 :root {
-  --bg: #f7f5f0;
-  --surface: #ffffff;
-  --ink: #1f2a27;
-  --muted: #5a645f;
-  --border: #e4e0d8;
-  --soft: #e3f0ed;
-  --accent: #1f7a6b;
-  --danger: #b42318;
-  --warning: #b45309;
-  --seg-bg: #ece8df;
+  /* Colour tokens are injected from src/lib/themes.ts (light-dark() pairs). */
   --radius: 14px;
   --nav-h: 72px;
+  color-scheme: light dark;
+}
+
+:root[data-appearance='light'] {
   color-scheme: light;
+}
+
+:root[data-appearance='dark'] {
+  color-scheme: dark;
 }
 
 * {
@@ -53,7 +52,6 @@ a {
 .app {
   min-height: 100dvh;
   background: var(--bg);
-  transition: background-color 0.2s;
 }
 
 .page {
@@ -150,7 +148,7 @@ h2.section {
 
 .btn.primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .btn:disabled {
@@ -181,7 +179,7 @@ h2.section {
 }
 
 .seg button[aria-pressed='true'] {
-  background: var(--surface);
+  background: var(--seg-active);
   color: var(--ink);
   font-weight: 700;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
@@ -192,8 +190,8 @@ h2.section {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  background: #fdf0dd;
-  border: 1px solid #f1d6a8;
+  background: var(--banner-bg);
+  border: 1px solid var(--banner-border);
   border-radius: var(--radius);
   padding: 12px 14px;
   margin-bottom: 14px;
@@ -203,7 +201,7 @@ h2.section {
 .banner a {
   flex: none;
   font-weight: 700;
-  color: #7a4b00;
+  color: var(--banner-link);
 }
 
 .status-ok {
