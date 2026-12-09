@@ -37,7 +37,7 @@ El esquema ya incluye las tablas de costes y analíticas, para no tener que migr
 
 ## 3. Arquitectura
 
-- **Tecnología**: **Svelte 5** con Vite y TypeScript, como aplicación de una sola página (sin SvelteKit). Dexie sobre IndexedDB, Zod para validar, `vite-plugin-pwa` para que funcione offline e instalada, y Chart.js o uPlot para los gráficos.
+- **Tecnología**: **Svelte 5** con Vite y TypeScript, como aplicación de una sola página (sin SvelteKit). Dexie sobre IndexedDB, Zod para validar, `vite-plugin-pwa` para que funcione offline e instalada. Los gráficos son pequeños componentes SVG propios (sin librería de gráficos); solo se añadirá una si un gráfico futuro lo necesita.
 - **Por qué Svelte**: genera paquetes pequeños y rápidos en el móvil, necesita menos código repetitivo para formularios y listas, y encaja sin cambios con Capacitor para la APK de la v3. Vue habría servido igual; lo decisivo es mantener la lógica en `schema.ts`, independiente del framework.
 - **Rutas**: con almohadilla (`#/pet/…`), para que recargar cualquier pantalla funcione en GitHub Pages y luego en la APK.
 - **Capas**: pantallas → lógica de dominio (las funciones de `schema.ts`) → repositorio (único punto de acceso a Dexie) → IndexedDB.
@@ -66,11 +66,12 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 ## 5. Módulos y reglas de negocio
 
 ### 5.1 Inicio, fichas y peso
-- **Inicio**: avatares de los 5 animales, recordatorios próximos y vencidos, y seguimientos abiertos.
-- **Ficha**: datos básicos, peso actual con minigráfico y accesos a historial, recordatorios, seguimientos, dieta y, en la v2, analíticas y costes. Los datos se pueden editar, pero el animal no se puede crear ni borrar (ver §2).
-- **Foto** (en «Editar ficha»): «Cambiar foto» abre la galería o la cámara del móvil. La imagen se recorta en cuadrado, se reduce a 512 px y se guarda como WebP (o JPEG si el navegador no codifica WebP) con calidad 0,8, unos 30–80 KB. Hay una foto viva por animal: al cambiarla se actualiza el mismo registro y «Quitar foto» lo marca como borrado.
-- **Peso**: gráfico de evolución por animal y **registro global** para anotar los pesos de varios animales a la vez. Los que se dejan vacíos se omiten.
-- Avisos (no bloquean): peso fuera de 0,2–120 kg, o dos pesos el mismo día.
+- **Inicio**: avatares de los 5 animales, acceso directo a «Registrar pesos», recordatorios próximos y vencidos, y seguimientos abiertos.
+- **Ficha**: especie y edad (calculada con la fecha de nacimiento: «6 años», «1 año y 3 meses», «8 meses»), peso actual con la variación desde el registro anterior y un minigráfico de los últimos 6 meses, los datos, y accesos a historial, recordatorios, seguimientos, dieta y, en la v2, analíticas y costes.
+- **Editar ficha**: nombre (obligatorio), raza, sexo, esterilizado, fecha de nacimiento (no futura), chip, alergias y medicación crónica. La especie y el tema son fijos; los animales no se crean ni se borran (ver §2). Al guardar se vuelve a la pantalla anterior.
+- **Foto** (en «Editar ficha»): «Cambiar foto» abre la galería o la cámara del móvil. La imagen se recorta en cuadrado, se reduce a 512 px y se guarda como WebP (o JPEG si el navegador no codifica WebP) con calidad 0,8, unos 30–80 KB. Hay una foto viva por animal: al cambiarla se actualiza el mismo registro y «Quitar foto» lo marca como borrado. Los cambios de foto se guardan al momento, aparte del formulario.
+- **Peso**: historial por animal con gráfico (6 meses / 1 año / todo; al tocar o con las flechas se ve cada valor y su fecha) y la lista de registros con la variación respecto al anterior, que hace de vista en tabla del gráfico. Los registros se pueden añadir, editar o borrar (borrado lógico). El **registro global** anota los pesos de varios animales en la misma fecha; los que se dejan vacíos se omiten.
+- El peso admite coma o punto («4,5» o «4.5»), hasta 2 decimales y como máximo 200 kg. Avisos (no bloquean): peso fuera de 0,2–120 kg, o un segundo peso del mismo animal el mismo día.
 
 ### 5.2 Recordatorios
 - **Campos**: nombre, tipo, animales, próxima fecha, repetición (o «solo una vez») y notas.

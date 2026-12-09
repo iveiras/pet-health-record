@@ -13,6 +13,11 @@ Read `docs/SPECIFICATION.md` before changing behaviour; it is the source of trut
 - **Svelte 5 runes**. Do not pass `$state` proxies into IndexedDB: use `$state.raw`, `$state.snapshot()` or a JSON copy.
 - Hash routing (`#/…`) only; the app is served from `/pet-health-record/` on GitHub Pages.
 
+## Working with the maintainer
+- **Always talk to the maintainer in Spanish (castellano).** Code, data, commits and English docs stay in English; keep `docs/ESPECIFICACION.md` in sync.
+- **Every message must say clearly what the maintainer needs to test, use or do** (e.g. a final "Qué necesito que hagas" section with concrete steps).
+- One pull request per phase; the maintainer merges it after trying it on the phone.
+
 ## Commands
 ```bash
 npm run dev     # development server
