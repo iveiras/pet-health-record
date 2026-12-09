@@ -1,28 +1,42 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
-  import { petQuery, photosQuery, photoSrc } from '../lib/data';
-  import { formatDate } from '../lib/format';
+  import WeightChart from '../lib/components/WeightChart.svelte';
+  import { petQuery, photosQuery, photoSrc, weightsQuery } from '../lib/data';
+  import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { href } from '../lib/router.svelte';
   import type { MessageKey } from '../lib/i18n/es';
+  import { href } from '../lib/router.svelte';
+  import { addDays, ageOn, today } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
   const pet = $derived(petQuery(id));
+  const weights = $derived(weightsQuery(id));
   const photos = photosQuery();
 
-  const sections: { key: MessageKey }[] = [
-    { key: 'pet.history' },
-    { key: 'pet.reminders' },
-    { key: 'pet.health' },
-    { key: 'pet.diet' },
-  ];
+  const sections: { key: MessageKey }[] = [{ key: 'pet.history' }, { key: 'pet.reminders' }, { key: 'pet.health' }, { key: 'pet.diet' }];
   const none = $derived(t('common.none'));
+
+  const latest = $derived($weights?.length ? $weights[$weights.length - 1] : null);
+  const previous = $derived($weights && $weights.length > 1 ? $weights[$weights.length - 2] : null);
+  // Sparkline: last 6 months (at least the last two records).
+  const recent = $derived.by(() => {
+    const all = $weights ?? [];
+    const from = addDays(today(), -183);
+    const r = all.filter((w) => w.date >= from);
+    return r.length >= 2 ? r : all.slice(-2);
+  });
+  const age = $derived($pet ? ageOn($pet.birthDate) : null);
 </script>
 
 <main class="page">
-  <a class="back" href={href.home}><Icon name="back" size={20} />{t('common.back')}</a>
+  <div class="topbar">
+    <a class="back" href={href.home}><Icon name="back" size={20} />{t('common.back')}</a>
+    {#if $pet}
+      <a class="btn small" href={href.petEdit(id)}><Icon name="edit" size={18} />{t('common.edit')}</a>
+    {/if}
+  </div>
 
   {#if $pet === null}
     <p class="muted">{t('pet.notFound')}</p>
@@ -30,10 +44,44 @@
     <header>
       <PetAvatar pet={$pet} photo={photoSrc($photos?.get($pet.id))} size={72} />
       <div>
-        <div class="species">{t($pet.species === 'cat' ? 'species.cat' : 'species.dog')}</div>
+        <div class="species">
+          {t($pet.species === 'cat' ? 'species.cat' : 'species.dog')}{#if age}{` · ${formatAge(age, t)}`}{/if}
+        </div>
         <h1>{$pet.name}</h1>
       </div>
     </header>
+
+    <h2 class="section">{t('weight.title')}</h2>
+    <div class="card weight">
+      {#if latest}
+        <div class="stat">
+          <div>
+            <div class="stat-label">{t('weight.current')}</div>
+            <div class="stat-value">{t('weight.kgValue', { kg: formatKg(latest.kg, locale()) })}</div>
+            <div class="stat-sub">
+              {#if previous}
+                {t('weight.since', { delta: `${formatDelta(latest.kg - previous.kg, locale())} kg`, date: formatDate(previous.date, locale(), { day: 'numeric', month: 'short' }) })}
+              {:else}
+                {t('weight.firstRecord', { date: formatDate(latest.date, locale()) })}
+              {/if}
+            </div>
+          </div>
+          {#if recent.length >= 2}
+            <div class="spark">
+              <WeightChart compact points={recent} locale={locale()} label={t('weight.title')} />
+            </div>
+          {/if}
+        </div>
+      {:else}
+        <p class="muted none">{t('weight.none')}</p>
+      {/if}
+      <div class="weight-actions">
+        <a class="btn primary small" href={href.weightNew(id)}><Icon name="plus" size={18} />{t('weight.add')}</a>
+        {#if latest}
+          <a class="btn small" href={href.petWeight(id)}>{t('weight.evolution')}</a>
+        {/if}
+      </div>
+    </div>
 
     <h2 class="section">{t('pet.profile')}</h2>
     <div class="list">
@@ -62,15 +110,10 @@
 </main>
 
 <style>
-  .back {
-    display: inline-flex;
+  .topbar {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
-    gap: 4px;
-    min-height: 44px;
-    color: var(--accent);
-    font-weight: 600;
-    text-decoration: none;
-    margin-left: -6px;
   }
   header {
     display: flex;
@@ -86,9 +129,45 @@
     font-weight: 600;
     font-size: 13px;
   }
+  .stat {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .stat-label {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .stat-value {
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  .stat-sub {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .spark {
+    width: 45%;
+    max-width: 180px;
+    flex: none;
+  }
+  .none {
+    margin: 0;
+  }
+  .weight-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .weight-actions .btn + .btn {
+    margin-top: 0;
+  }
   .row .value {
     max-width: 60%;
     overflow-wrap: anywhere;
+    white-space: pre-line;
   }
   .tiles {
     display: grid;

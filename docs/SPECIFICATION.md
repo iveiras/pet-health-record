@@ -39,7 +39,7 @@ The schema already includes the cost and lab-test tables so no migration is need
 
 ## 3. Architecture
 
-- **Stack**: **Svelte 5** with Vite and TypeScript, as a single-page app (no SvelteKit). Dexie on top of IndexedDB, Zod for validation, `vite-plugin-pwa` for offline use and installation, and Chart.js or uPlot for charts.
+- **Stack**: **Svelte 5** with Vite and TypeScript, as a single-page app (no SvelteKit). Dexie on top of IndexedDB, Zod for validation, `vite-plugin-pwa` for offline use and installation. Charts are small in-house SVG components (no chart library); a library is only added if a later chart needs it.
 - **Why Svelte**: small, fast bundles on the phone, less boilerplate for the forms and lists this app is made of, and it works unchanged with Capacitor for the v3 APK. Vue would also have worked; what matters most is keeping the logic in `schema.ts`, independent of the framework.
 - **Routing**: hash-based (`#/pet/…`), so reloading any screen works on GitHub Pages and later inside the APK.
 - **Layers**: screens → domain logic (the functions in `schema.ts`) → repository (single access point to Dexie) → IndexedDB.
@@ -68,11 +68,12 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 ## 5. Modules and business rules
 
 ### 5.1 Home, profiles and weight
-- **Home**: avatars of the 5 pets, upcoming and overdue reminders, and open health tracking items.
-- **Profile**: basic details, current weight with a small chart, and links to history, reminders, health tracking, diet and, in v2, lab tests and costs. Details can be edited, but pets cannot be created or deleted (see §2).
-- **Photo** (in "Edit profile"): "Change photo" opens the phone's gallery or camera. The image is cropped square, resized to 512 px and stored as WebP (or JPEG if the browser cannot encode WebP) at quality 0.8, about 30–80 KB. There is one live photo per pet: changing it updates the same record and "Remove photo" marks it as deleted.
-- **Weight**: weight chart per pet and a **global entry form** to record the weights of several pets at once. Empty fields are skipped.
-- Non-blocking warnings: weight outside 0.2–120 kg, or two weights on the same day.
+- **Home**: avatars of the 5 pets, a "Record weights" shortcut, upcoming and overdue reminders, and open health tracking items.
+- **Profile**: species and age (computed from the birth date: "6 years", "1 year and 3 months", "8 months"), current weight with the change since the previous record and a sparkline of the last 6 months, the details, and links to history, reminders, health tracking, diet and, in v2, lab tests and costs.
+- **Edit profile**: name (required), breed, sex, neutered, birth date (not in the future), microchip, allergies and chronic medication. Species and theme are fixed; pets cannot be created or deleted (see §2). Saving returns to the previous screen.
+- **Photo** (in "Edit profile"): "Change photo" opens the phone's gallery or camera. The image is cropped square, resized to 512 px and stored as WebP (or JPEG if the browser cannot encode WebP) at quality 0.8, about 30–80 KB. There is one live photo per pet: changing it updates the same record and "Remove photo" marks it as deleted. Photo changes are saved immediately, independently of the form.
+- **Weight**: per-pet history with a chart (6 months / 1 year / all; tap or arrow keys show each value and date) and the list of records with the change from the previous one, which doubles as the chart's table view. Records can be added, edited or deleted (soft delete). A **global entry form** records the weights of several pets on the same date; empty fields are skipped.
+- Weights accept a comma or a dot ("4,5" or "4.5"), up to 2 decimals and at most 200 kg. Non-blocking warnings: weight outside 0.2–120 kg, or a second weight for the same pet on the same day.
 
 ### 5.2 Reminders
 - **Fields**: name, type, pets, next date, repetition (or "once only") and notes.

@@ -34,6 +34,8 @@
     {/each}
   </ul>
 
+  <a class="btn quick" href={href.weights}>{t('home.recordWeights')}</a>
+
   <h2 class="section">{t('home.upcoming')}</h2>
   <div class="card">
     <p class="muted">{t('home.upcomingSoon')}</p>
@@ -68,6 +70,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .quick {
+    margin-top: 12px;
   }
   .card p {
     margin: 0;

@@ -541,6 +541,40 @@ export function lastDatesByType(reminders: Reminder[], completions: Completion[]
   return res;
 }
 
+/* ───────────────────────── Rules: pets and weight ───────────────────────── */
+/** Age in whole years and remaining months on a given day (null if no birth date or in the future). */
+export function ageOn(birthDate: string | null, day = today()): { years: number; months: number } | null {
+  if (!birthDate || birthDate > day) return null;
+  const [by, bm, bd] = birthDate.split('-').map(Number);
+  const [y, m, d] = day.split('-').map(Number);
+  let months = (y - by) * 12 + (m - bm) - (d < bd ? 1 : 0);
+  if (months < 0) months = 0;
+  return { years: Math.floor(months / 12), months: months % 12 };
+}
+
+export const WEIGHT_USUAL = { min: 0.2, max: 120 } as const;
+export const WEIGHT_LIMIT = 200; // above this the value is rejected as a typo
+
+/** Parses a weight typed with comma or dot ("4,5" → 4.5), max 2 decimals. Null if invalid. */
+export function parseKg(input: string): number | null {
+  const s = input.trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const kg = Math.round(Number(s) * 100) / 100;
+  return kg > 0 && kg <= WEIGHT_LIMIT ? kg : null;
+}
+
+/** Non-blocking warnings for a weight entry (i18n keys). */
+export function weightWarnings(existing: WeightEntry[], candidate: { petId: string; date: string; kg: number; id?: string }): string[] {
+  const w: string[] = [];
+  if (candidate.kg < WEIGHT_USUAL.min || candidate.kg > WEIGHT_USUAL.max) w.push('check.unusualWeight');
+  if (existing.some((e) => !e.deletedAt && e.petId === candidate.petId && e.date === candidate.date && e.id !== candidate.id)) w.push('check.duplicateWeight');
+  return w;
+}
+
+/** Live weights of a pet, oldest first (ties: created first). */
+export const sortedWeights = (all: WeightEntry[], petId: string) =>
+  all.filter((w) => !w.deletedAt && w.petId === petId).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+
 /* ───────────────────────── Rules: medical history ───────────────────────── */
 export const isOngoing = (e: HistoryEntry, day = today()) => !e.deletedAt && e.endDate !== null && e.date <= day && day <= e.endDate;
 

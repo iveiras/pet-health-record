@@ -33,3 +33,24 @@ export function backupWarningDays(lastExport: string | null, firstRun: string | 
   const d = daysSince(ref);
   return d >= BACKUP_WARNING_DAYS ? d : null;
 }
+
+/** 24.5 → "24,5" (es) / "24.5" (en). */
+export const formatKg = (kg: number, locale: string) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(kg);
+
+/** Signed difference: "+0,3" / "−1,2" (true minus sign), "0" when equal. */
+export function formatDelta(kg: number, locale: string) {
+  const r = Math.round(kg * 100) / 100;
+  if (r === 0) return formatKg(0, locale);
+  return (r > 0 ? '+' : '−') + formatKg(Math.abs(r), locale);
+}
+
+type Translate = (key: 'age.month' | 'age.months' | 'age.year' | 'age.years' | 'age.and' | 'age.lessThanMonth', params?: Record<string, string | number>) => string;
+
+/** "6 años", "1 año y 3 meses" (under 2 years), "8 meses", "menos de un mes". */
+export function formatAge(age: { years: number; months: number }, t: Translate) {
+  const y = age.years === 1 ? t('age.year') : t('age.years', { n: age.years });
+  const m = age.months === 1 ? t('age.month') : t('age.months', { n: age.months });
+  if (age.years === 0) return age.months === 0 ? t('age.lessThanMonth') : m;
+  if (age.years < 2 && age.months > 0) return t('age.and', { a: y, b: m });
+  return y;
+}

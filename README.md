@@ -2,7 +2,7 @@
 
 A mobile-first, offline web app (PWA) to keep the health record of the pets you live with: medical history, reminders, diet, health tracking and pet sitting. It syncs between two phones without any server, by exporting and importing a single JSON file.
 
-> **Status:** v1 in development. Phase 0 done (project, offline PWA, database, 5 predefined pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo). Next: Phase 1 (profile editing, photo and weight).
+> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, 5 predefined pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry). Next: Phase 2 (reminders).
 
 ## Features (v1)
 
@@ -32,7 +32,7 @@ Files exported from any version can always be imported in later versions.
 - [Dexie](https://dexie.org/) on IndexedDB for local storage
 - [Zod](https://zod.dev/) for data validation
 - [vite-plugin-pwa](https://vite-pwa-org.netlify.app/) for offline use and installation
-- Chart.js or uPlot for charts
+- In-house SVG charts (no chart library)
 - GitHub Pages + GitHub Actions for hosting
 
 ## Getting started
