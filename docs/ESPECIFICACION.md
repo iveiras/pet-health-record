@@ -23,6 +23,7 @@ Aplicación web para el móvil que sirve de cartilla digital de 5 animales (3 ga
 | Cuidado por terceros | | |
 | Exportar, importar y fusionar entre dos móviles | | |
 | Interfaz en español e inglés | | |
+| Apariencia clara, oscura o del sistema | | |
 | **5 animales predefinidos** (3 gatos y 2 perros) | | |
 
 El esquema ya incluye las tablas de costes y analíticas, para no tener que migrar después. Esas pantallas no se construyen en la v1.
@@ -43,20 +44,22 @@ El esquema ya incluye las tablas de costes y analíticas, para no tener que migr
 - **Organización**: una carpeta por módulo (`pets`, `weight`, `reminders`, `history`, `diet`, `health`, `sitting`, `backup`, `i18n`, y más adelante `costs` y `lab`).
 - **Alojamiento**: GitHub Pages, desplegado automáticamente con GitHub Actions (ver §10). Los datos nunca salen del móvil salvo cuando se exporta.
 - **Persistencia**: pedir `navigator.storage.persist()` al arrancar. Avisar si han pasado más de 15 días desde la última exportación.
-- **Tema y foto**: la paleta de cada animal es fija y se elige con el campo `theme`. La **foto se sube desde «Editar ficha»** y se guarda en la base de datos (tabla `photos`), no en el código. Así viaja en las copias a los dos móviles y no queda publicada en el repositorio. Sin foto se muestra la silueta de su especie.
+- **Tema y foto**: la paleta de cada animal (clara y oscura) es fija y se elige con el campo `theme`. La **foto se sube desde «Editar ficha»** y se guarda en la base de datos (tabla `photos`), no en el código. Así viaja en las copias a los dos móviles y no queda publicada en el repositorio. Sin foto se muestra la silueta de su especie.
 
 ## 4. Navegación y diseño
 
 - **Barra inferior**: Inicio · Recordatorios · Cuidados · Ajustes. A cada animal se entra desde «Mis animales» en Inicio, y todas sus pantallas marcan Inicio como pestaña activa.
 - **Tema por animal**: en las pantallas de un animal, el fondo es pastel, el color de acento es el suyo y la cabecera muestra su foto y su nombre. En las vistas globales, cada animal se identifica con su color y su foto en etiquetas y filas. El color nunca es la única pista: siempre va acompañado del nombre.
 
-| Animal | Fondo | Acento |
-|---|---|---|
-| Gato 1 | `#FBE4DF` | `#9A3624` |
-| Gato 2 | `#E3EEFB` | `#204A8C` |
-| Gato 3 | `#EAE3F7` | `#52358F` |
-| Perro 1 | `#DDF0E6` | `#185A3D` |
-| Perro 2 | `#FCEFD0` | `#6F4700` |
+| Animal | Fondo claro | Acento claro | Fondo oscuro | Acento oscuro |
+|---|---|---|---|---|
+| Gato 1 | `#FBE4DF` | `#9A3624` | `#2A1D1A` | `#F4A592` |
+| Gato 2 | `#E3EEFB` | `#204A8C` | `#171F2B` | `#A3C4F3` |
+| Gato 3 | `#EAE3F7` | `#52358F` | `#201B2A` | `#C6B6F2` |
+| Perro 1 | `#DDF0E6` | `#185A3D` | `#15221C` | `#8FD3B0` |
+| Perro 2 | `#FCEFD0` | `#6F4700` | `#29220F` | `#F2CC74` |
+
+Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/lib/themes.ts`; una prueba comprueba el contraste WCAG AA de cada par texto/fondo en los dos modos.
 
 - **Accesibilidad**: zonas táctiles de al menos 44 px y contraste mínimo de 4,5:1 para el texto.
 
@@ -148,7 +151,14 @@ El tipo se elige con un **desplegable**: Digestivo, Respiratorio, Otros, Bultos 
 - **Implementación**: un diccionario por idioma (`src/i18n/es.ts` y `en.ts`) con las mismas claves. TypeScript obliga a que el inglés tenga todas las claves del español, y una prueba lo comprueba también. Ningún texto visible se escribe directamente en los componentes.
 - **Añadir un idioma** en el futuro es añadir un diccionario y su entrada en `LANGUAGES`.
 
-### 5.9 Compatibilidad entre versiones
+### 5.9 Apariencia
+- **Ajustes › Apariencia**: Sistema (por defecto), Claro u Oscuro. «Sistema» sigue el modo claro u oscuro del móvil o del navegador y cambia con él, sin recargar.
+- **Por móvil**, como el idioma: se guarda en `meta.appearance` (`readAppearance` / `saveAppearance`) y no se exporta ni se fusiona. Se copia también en `localStorage` solo para que `index.html` la aplique antes de pintar la pantalla y no haya un destello blanco en modo oscuro.
+- **Todas las pantallas tienen las dos paletas**: la de la app y la de cada animal existen en claro y en oscuro (§4). En oscuro, las pantallas de un animal mantienen su identidad con un fondo oscuro teñido y un acento claro.
+- **Implementación**: los colores son variables CSS construidas con `light-dark()` a partir de `src/lib/themes.ts`; la elección solo cambia `color-scheme` en el elemento raíz. El color de la barra del navegador o del sistema (`theme-color`) sigue la pantalla y el modo actuales.
+- **Navegadores antiguos** sin `light-dark()` (Chrome < 123, Safari < 17.5) muestran la paleta clara.
+
+### 5.10 Compatibilidad entre versiones
 Lo registrado en la v1 tiene que poder recuperarse en la v2 y en la v3. Reglas:
 - **Todo fichero exportado lleva `schemaVersion`**. Una app más nueva acepta cualquier versión anterior y una más antigua rechaza las más nuevas, con un mensaje claro.
 - **Cambios aditivos**, como una tabla nueva o un campo opcional con valor por defecto, no rompen nada: las tablas que faltan en un fichero antiguo se toman como vacías.
@@ -177,7 +187,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 | `sittings` | Cuidado por terceros (varios animales por registro) |
 | `policies`, `policyPeriods`, `expenses` | Después de v1 |
 | `labs`, `labParameters`, `labTests`, `labResults` | Después de v1 |
-| `meta` | `deviceId`, `lastSync`, `lastExport`, `language` (no se exporta) |
+| `meta` | `deviceId`, `lastSync`, `lastExport`, `language`, `appearance` (no se exporta) |
 
 **Convenciones**: UUID, `createdAt`, `updatedAt` y `deletedAt` en todos los registros. Fechas `AAAA-MM-DD`, importes en céntimos, comida en gramos. Nada derivado se guarda.
 
@@ -185,7 +195,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 
 | Fase | Contenido | Hecho cuando… |
 |---|---|---|
-| 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y selector en Ajustes, siembra de los 5 animales, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma al momento |
+| 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y apariencia (sistema/claro/oscuro) con sus selectores en Ajustes, siembra de los 5 animales, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma y de modo claro/oscuro al momento |
 | 1 | Ficha (editar datos y foto), peso (individual y global) | Los 5 animales con sus datos, foto y pesos, con gráfico; la foto llega al otro móvil al importar |
 | 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics | Completar con retraso desplaza la serie |
 | 3 | Historial: entradas, tratamientos en curso, resúmenes corto y extendido | El resumen extendido muestra descripciones y últimas fechas |
@@ -193,7 +203,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 | 5 | Seguimientos: eventos y marcas en el cuerpo con siluetas, zoom y arrastre | Las marcas se ven en las 4 vistas con su color de estado |
 | 6 | Cuidado por terceros | Las indicaciones se copian para enviarlas |
 
-Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar una copia de seguridad y probar en el móvil instalado como PWA. Al cerrar la v1, guardar `samples/v1.json` (ver §5.9).
+Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar una copia de seguridad y probar en el móvil instalado como PWA. Al cerrar la v1, guardar `samples/v1.json` (ver §5.10).
 
 ## 8. Versiones siguientes
 
@@ -216,6 +226,7 @@ Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar 
 - Svelte 5 + Vite + TypeScript, con rutas por almohadilla.
 - Nombres internos, código y modelo de datos siempre en inglés, aunque la interfaz aparezca en español por defecto.
 - Interfaz en español (por defecto) e inglés, elegible en Ajustes y guardada por móvil. Los datos guardan códigos, no textos traducidos.
+- Apariencia: Sistema (por defecto), Claro u Oscuro, elegible en Ajustes y guardada por móvil; todas las paletas existen en los dos modos.
 - Nombre del proyecto en inglés: «Pet Health Record»; repositorio `pet-health-record`. La documentación de referencia del repositorio está en inglés.
 - Sin porcentajes de alternancia: el calendario decide qué se come.
 - El tratamiento de las heridas es texto libre; su evolución se sigue con anotaciones.
@@ -298,4 +309,4 @@ jobs:
 ```
 
 ### Actualizaciones
-Cada vez que se publica una versión nueva, la app instalada la descarga en segundo plano y muestra un aviso «Hay una versión nueva · Actualizar» (`registerType: 'prompt'` en `vite-plugin-pwa`). Los datos no se tocan al actualizar: las migraciones de §5.9 se encargan de los cambios de esquema.
+Cada vez que se publica una versión nueva, la app instalada la descarga en segundo plano y muestra un aviso «Hay una versión nueva · Actualizar» (`registerType: 'prompt'` en `vite-plugin-pwa`). Los datos no se tocan al actualizar: las migraciones de §5.10 se encargan de los cambios de esquema.

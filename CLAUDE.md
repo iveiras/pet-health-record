@@ -4,6 +4,7 @@ Read `docs/SPECIFICATION.md` before changing behaviour; it is the source of trut
 
 ## Conventions
 - **English everywhere in code and data**: identifiers, stored values, enums, comments. Only the UI is translated.
+- **No hard-coded colours**: use the CSS variables generated from `src/lib/themes.ts` (light and dark values via `light-dark()`); `tests/themes.test.ts` checks contrast.
 - **No hard-coded UI text**: every visible string goes through `t()` with keys in `src/lib/i18n/es.ts` (source of truth) and `en.ts`. Tests enforce identical keys and placeholders.
 - **Data model** lives in `src/lib/schema.ts` (Zod schemas → types, Dexie stores, domain rules, export/import/merge). Screens never touch Dexie directly: read through `src/lib/data.ts`, write through functions there or in `backup.ts`.
 - **Every record** has `id` (UUID), `createdAt`, `updatedAt`, `deletedAt`. Always `touch()` on edit; delete by setting `deletedAt` (soft delete), never physically.

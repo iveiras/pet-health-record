@@ -3,13 +3,19 @@
   import { exportBackup, undoLastImport } from '../lib/backup';
   import { metaQuery } from '../lib/data';
   import { formatDateTime } from '../lib/format';
+  import { appearance, setAppearance } from '../lib/appearance.svelte';
   import { language, locale, setLanguage, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
-  import { SCHEMA_VERSION, LANGUAGES, type Language } from '../lib/schema';
+  import { APPEARANCES, SCHEMA_VERSION, LANGUAGES, type Appearance, type Language } from '../lib/schema';
   import type { MessageKey } from '../lib/i18n/es';
 
   const meta = metaQuery();
   const LANGUAGE_NAMES: Record<Language, string> = { es: 'Español', en: 'English' };
+  const APPEARANCE_LABELS: Record<Appearance, MessageKey> = {
+    system: 'settings.appearanceSystem',
+    light: 'settings.appearanceLight',
+    dark: 'settings.appearanceDark',
+  };
 
   let message = $state<{ key: MessageKey; kind: 'ok' | 'error' } | null>(null);
   let busy = $state(false);
@@ -44,6 +50,14 @@
     {/each}
   </div>
   <p class="note">{t('settings.languageNote')}</p>
+
+  <h2 class="section">{t('settings.appearance')}</h2>
+  <div class="seg" role="group" aria-label={t('settings.appearance')}>
+    {#each APPEARANCES as a (a)}
+      <button type="button" aria-pressed={appearance() === a} onclick={() => setAppearance(a)}>{t(APPEARANCE_LABELS[a])}</button>
+    {/each}
+  </div>
+  <p class="note">{t('settings.appearanceNote')}</p>
 
   <h2 class="section">{t('settings.backup')}</h2>
   <div class="list">

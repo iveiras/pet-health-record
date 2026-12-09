@@ -3,11 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#1F7A6B" />
+    <meta name="theme-color" content="#F7F5F0" />
     <meta name="description" content="Health record of the pets you live with." />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <title>Pet Health Record</title>
+    <script>
+      // Apply the saved light/dark preference before the first paint (mirror of the IndexedDB value).
+      try {
+        var a = localStorage.getItem('appearance');
+        if (a === 'light' || a === 'dark' || a === 'system') document.documentElement.dataset.appearance = a;
+      } catch (e) {}
+    </script>
+    <style>
+      :root { color-scheme: light dark; }
+      :root[data-appearance='light'] { color-scheme: light; }
+      :root[data-appearance='dark'] { color-scheme: dark; }
+      html { background: #f7f5f0; background: light-dark(#f7f5f0, #121615); }
+    </style>
   </head>
   <body>
     <div id="app"></div>

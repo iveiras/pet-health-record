@@ -27,6 +27,17 @@ describe('start-up', () => {
     expect(await db.pets.count()).toBe(5);
     expect(await db.meta.get('deviceId')).toBeTruthy();
   });
+
+  it('stores language and appearance per device, outside the exported data', async () => {
+    expect(await S.readAppearance()).toBe('system');
+    expect(await S.readLanguage()).toBe('es');
+    await S.saveAppearance('dark');
+    await S.saveLanguage('en');
+    expect(await S.readAppearance()).toBe('dark');
+    expect(await S.readLanguage()).toBe('en');
+    const file = await S.exportAll();
+    expect(JSON.stringify(file)).not.toContain('appearance');
+  });
 });
 
 describe('export and import', () => {

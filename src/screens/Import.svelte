@@ -228,12 +228,12 @@
     align-items: flex-start;
   }
   .card.error {
-    border-color: #f3c1bc;
-    background: #fdf1f0;
+    border-color: var(--error-border);
+    background: var(--error-bg);
   }
   .card.warning {
-    border-color: #f1d6a8;
-    background: #fdf6ea;
+    border-color: var(--warning-border);
+    background: var(--warning-bg);
     margin-top: 10px;
   }
   .counters {
