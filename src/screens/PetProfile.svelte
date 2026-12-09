@@ -2,7 +2,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
-  import { petQuery, photosQuery, photoSrc, weightsQuery } from '../lib/data';
+  import { petQuery, photosQuery, photoSrc, setArchived, weightsQuery } from '../lib/data';
   import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
@@ -50,6 +50,13 @@
         <h1>{$pet.name}</h1>
       </div>
     </header>
+
+    {#if $pet.archived}
+      <div class="banner" role="status">
+        <span>{t('pet.archivedNote')}</span>
+        <button type="button" class="link" onclick={() => setArchived(id, false)}>{t('pet.unarchive')}</button>
+      </div>
+    {/if}
 
     <h2 class="section">{t('weight.title')}</h2>
     <div class="card weight">

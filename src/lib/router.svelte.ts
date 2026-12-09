@@ -9,6 +9,7 @@ export type Route =
   | { name: 'petWeight'; id: string }
   | { name: 'weightForm'; id: string; weightId: string | null }
   | { name: 'weights' }
+  | { name: 'petNew' }
   | { name: 'reminders' }
   | { name: 'sittings' }
   | { name: 'settings' }
@@ -30,6 +31,8 @@ export function parse(hash: string): Route {
     }
     case 'weights':
       return { name: 'weights' };
+    case 'pets':
+      return parts[1] === 'new' ? { name: 'petNew' } : { name: 'home' };
     case 'reminders':
       return { name: 'reminders' };
     case 'sittings':
@@ -49,13 +52,14 @@ export const href = {
   weightNew: (id: string) => `#/pet/${encodeURIComponent(id)}/weight/new`,
   weightEdit: (id: string, weightId: string) => `#/pet/${encodeURIComponent(id)}/weight/${encodeURIComponent(weightId)}`,
   weights: '#/weights',
+  petNew: '#/pets/new',
   reminders: '#/reminders',
   sittings: '#/sittings',
   settings: '#/settings',
   import: '#/settings/import',
 };
 
-const HOME_ROUTES = new Set<Route['name']>(['home', 'pet', 'petEdit', 'petWeight', 'weightForm', 'weights']);
+const HOME_ROUTES = new Set<Route['name']>(['home', 'pet', 'petEdit', 'petWeight', 'weightForm', 'weights', 'petNew']);
 
 /** Bottom-bar tab that is active for a route (pet screens and weights belong to Home). */
 export const tabOf = (r: Route) => (r.name === 'import' ? 'settings' : HOME_ROUTES.has(r.name) ? 'home' : r.name);
@@ -82,6 +86,9 @@ export function startRouter() {
 export const go = (to: string) => {
   location.hash = to;
 };
+
+/** Navigates without leaving the current screen in the history (e.g. after deleting). */
+export const replaceTo = (to: string) => location.replace(to);
 
 /**
  * Leaves a form like the phone's back button would, so the history does not pile up

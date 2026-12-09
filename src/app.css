@@ -198,10 +198,21 @@ h2.section {
   font-size: 14px;
 }
 
-.banner a {
+.banner a,
+.banner .link {
   flex: none;
   font-weight: 700;
   color: var(--banner-link);
+}
+
+.banner .link {
+  background: none;
+  border: 0;
+  padding: 0 4px;
+  min-height: 44px;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .status-ok {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP, MODES, PET_THEMES, themeCss, type AppTokens } from '../src/lib/themes';
+import { APP, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, type AppTokens } from '../src/lib/themes';
 import { PREDEFINED_PETS } from '../src/lib/schema';
 
 /** WCAG 2.x contrast ratio between two #RRGGBB colours. */
@@ -43,8 +43,14 @@ describe('colour contrast (WCAG AA)', () => {
 });
 
 describe('theme definitions', () => {
-  it('cover every predefined pet', () => {
+  it('cover every predefined pet and every offered palette', () => {
     for (const p of PREDEFINED_PETS) expect(PET_THEMES).toHaveProperty(p.theme);
+    expect(Object.keys(PET_THEMES).sort()).toEqual([...PALETTE_ORDER].sort());
+  });
+  it('give new pets an unused palette first', () => {
+    expect(nextPalette(['cat1', 'cat2', 'cat3', 'dog1', 'dog2'])).toBe('teal');
+    expect(nextPalette([])).toBe('cat1');
+    expect(PALETTE_ORDER).toContain(nextPalette([...PALETTE_ORDER]));
   });
   it('produce CSS with light-dark() for every token', () => {
     const css = themeCss();

@@ -6,7 +6,7 @@ Versión en inglés (referencia del repositorio): `SPECIFICATION.md`
 
 ## 1. Objetivo y contexto
 
-Aplicación web para el móvil que sirve de cartilla digital de 5 animales (3 gatos y 2 perros). Recoge el historial médico, los recordatorios, la dieta, los seguimientos de salud y el cuidado por terceros.
+Aplicación web para el móvil que sirve de cartilla digital de los animales de una casa (5 de serie: 3 gatos y 2 perros, y se pueden cambiar). Recoge el historial médico, los recordatorios, la dieta, los seguimientos de salud y el cuidado por terceros.
 
 - La usan **dos personas, cada una con su móvil**. No hay servidor: los datos se guardan en cada móvil y se sincronizan a mano exportando e importando un fichero JSON (por ejemplo, a través de Google Drive).
 - Primero se valida como **web instalable (PWA)** en la v1 y la v2. La v3 la empaqueta como APK con Capacitor sin rehacer el código.
@@ -17,23 +17,21 @@ Aplicación web para el móvil que sirve de cartilla digital de 5 animales (3 ga
 |---|---|---|
 | Inicio, fichas y peso | Costes y seguro | Empaquetado con Capacitor |
 | Recordatorios (lista, calendario y completar) | Analíticas (gráfico, tabla, importación con prompt, catálogo) | Notificaciones locales |
-| Historial médico (resumen corto y extendido) | Cambios y sugerencias que surjan del uso de la v1 | Animales configurables por importación (sin lista fija) |
+| Historial médico (resumen corto y extendido) | Cambios y sugerencias que surjan del uso de la v1 | |
 | Dieta (variantes y calendario) | | |
 | Seguimientos: digestivo, respiratorio, otros, bultos y heridas | | |
 | Cuidado por terceros | | |
 | Exportar, importar y fusionar entre dos móviles | | |
 | Interfaz en español e inglés | | |
 | Apariencia clara, oscura o del sistema | | |
-| **5 animales predefinidos** (3 gatos y 2 perros) | | |
+| Animales: 5 de serie (3 gatos y 2 perros); se pueden añadir, editar, archivar o eliminar | | |
 
 El esquema ya incluye las tablas de costes y analíticas, para no tener que migrar después. Esas pantallas no se construyen en la v1.
 
-**Animales predefinidos (v1 y v2)**: la app trae de serie 5 animales (Gato 1, Gato 2, Gato 3, Perro 1 y Perro 2) con **ids fijos** (`PREDEFINED_PETS` en `schema.ts`).
-- Al arrancar se crean los que falten (`seedPets`). No hay altas ni bajas.
-- El nombre, la raza y el resto de datos se editan en la ficha. La especie y el tema son fijos.
-- Los ids fijos son necesarios para la sincronización: así los dos móviles tienen los mismos animales y la fusión no los duplica.
-- Los animales semilla llevan una fecha de modificación antigua fija, de modo que cualquier edición real gane al fusionar.
-- En la v3 los animales dejarán de ser fijos y se configurarán importando un fichero. Los ids de la v1 seguirán siendo válidos, así que los datos no se pierden.
+**Animales de serie**: en el primer arranque la app crea 5 animales (Gato 1, Gato 2, Gato 3, Perro 1 y Perro 2) con **ids fijos** (`PREDEFINED_PETS` en `schema.ts`). A partir de ahí la lista es del usuario (§5.1).
+- Se crean una sola vez (marca `firstRun` en `meta`), así que un animal eliminado no vuelve a aparecer, ni siquiera tras «Reemplazar todo».
+- Los ids fijos mantienen a los dos móviles a la par: si ambos parten de los de serie, la fusión nunca los duplica. Los animales semilla llevan una fecha de modificación antigua fija, de modo que cualquier edición real gane al fusionar.
+- Los animales añadidos después reciben un UUID aleatorio y llegan al otro móvil con la siguiente copia, como cualquier otro registro.
 
 ## 3. Arquitectura
 
@@ -44,20 +42,25 @@ El esquema ya incluye las tablas de costes y analíticas, para no tener que migr
 - **Organización**: una carpeta por módulo (`pets`, `weight`, `reminders`, `history`, `diet`, `health`, `sitting`, `backup`, `i18n`, y más adelante `costs` y `lab`).
 - **Alojamiento**: GitHub Pages, desplegado automáticamente con GitHub Actions (ver §10). Los datos nunca salen del móvil salvo cuando se exporta.
 - **Persistencia**: pedir `navigator.storage.persist()` al arrancar. Avisar si han pasado más de 15 días desde la última exportación.
-- **Tema y foto**: la paleta de cada animal (clara y oscura) es fija y se elige con el campo `theme`. La **foto se sube desde «Editar ficha»** y se guarda en la base de datos (tabla `photos`), no en el código. Así viaja en las copias a los dos móviles y no queda publicada en el repositorio. Sin foto se muestra la silueta de su especie.
+- **Tema y foto**: la paleta de cada animal (clara y oscura) se elige entre 8 paletas (§4) y se guarda en el campo `theme`. La **foto se sube desde «Editar ficha»** y se guarda en la base de datos (tabla `photos`), no en el código. Así viaja en las copias a los dos móviles y no queda publicada en el repositorio. Sin foto se muestra la silueta de su especie.
 
 ## 4. Navegación y diseño
 
 - **Barra inferior**: Inicio · Recordatorios · Cuidados · Ajustes. A cada animal se entra desde «Mis animales» en Inicio, y todas sus pantallas marcan Inicio como pestaña activa.
 - **Tema por animal**: en las pantallas de un animal, el fondo es pastel, el color de acento es el suyo y la cabecera muestra su foto y su nombre. En las vistas globales, cada animal se identifica con su color y su foto en etiquetas y filas. El color nunca es la única pista: siempre va acompañado del nombre.
 
-| Animal | Fondo claro | Acento claro | Fondo oscuro | Acento oscuro |
+| Paleta | Fondo claro | Acento claro | Fondo oscuro | Acento oscuro |
 |---|---|---|---|---|
-| Gato 1 | `#FBE4DF` | `#9A3624` | `#2A1D1A` | `#F4A592` |
-| Gato 2 | `#E3EEFB` | `#204A8C` | `#171F2B` | `#A3C4F3` |
-| Gato 3 | `#EAE3F7` | `#52358F` | `#201B2A` | `#C6B6F2` |
-| Perro 1 | `#DDF0E6` | `#185A3D` | `#15221C` | `#8FD3B0` |
-| Perro 2 | `#FCEFD0` | `#6F4700` | `#29220F` | `#F2CC74` |
+| Coral (`cat1`) | `#FBE4DF` | `#9A3624` | `#2A1D1A` | `#F4A592` |
+| Azul (`cat2`) | `#E3EEFB` | `#204A8C` | `#171F2B` | `#A3C4F3` |
+| Lila (`cat3`) | `#EAE3F7` | `#52358F` | `#201B2A` | `#C6B6F2` |
+| Verde (`dog1`) | `#DDF0E6` | `#185A3D` | `#15221C` | `#8FD3B0` |
+| Ámbar (`dog2`) | `#FCEFD0` | `#6F4700` | `#29220F` | `#F2CC74` |
+| Turquesa (`teal`) | `#DDF1F1` | `#1D5B5E` | `#132324` | `#86D2D3` |
+| Rosa (`rose`) | `#FBE3EC` | `#8E2A52` | `#2A1A21` | `#F2A6C3` |
+| Pizarra (`slate`) | `#E6E9EE` | `#38465A` | `#1B1F26` | `#B5C3D8` |
+
+Los ids `cat1`…`dog2` son nombres históricos (eran las paletas de los animales de serie); cualquier animal puede usar cualquier paleta y dos animales pueden compartirla. A un animal nuevo se le propone la primera paleta que no use ningún animal activo.
 
 Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/lib/themes.ts`; una prueba comprueba el contraste WCAG AA de cada par texto/fondo en los dos modos.
 
@@ -66,11 +69,15 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 ## 5. Módulos y reglas de negocio
 
 ### 5.1 Inicio, fichas y peso
-- **Inicio**: avatares de los 5 animales, acceso directo a «Registrar pesos», recordatorios próximos y vencidos, y seguimientos abiertos.
+- **Inicio**: avatares de los animales activos más una casilla «Añadir», acceso directo a «Registrar pesos», recordatorios próximos y vencidos, y seguimientos abiertos.
 - **Ficha**: especie y edad (calculada con la fecha de nacimiento: «6 años», «1 año y 3 meses», «8 meses»), peso actual con la variación desde el registro anterior y un minigráfico de los últimos 6 meses, los datos, y accesos a historial, recordatorios, seguimientos, dieta y, en la v2, analíticas y costes.
-- **Editar ficha**: nombre (obligatorio), raza, sexo, esterilizado, fecha de nacimiento (no futura), chip, alergias y medicación crónica. La especie y el tema son fijos; los animales no se crean ni se borran (ver §2). Al guardar se vuelve a la pantalla anterior.
+- **Editar ficha**: nombre (obligatorio), especie (gato o perro), raza, sexo, esterilizado, fecha de nacimiento (no futura), chip, alergias, medicación crónica y paleta de color. Al guardar se vuelve a la pantalla anterior.
+- **Añadir un animal** (casilla «Añadir» de Inicio): el mismo formulario, con especie y sexo obligatorios y sin valor por defecto, y ya marcada la primera paleta que no use ningún animal activo. Se añade al final de la lista y se abre su ficha (al volver se llega a Inicio). La foto se añade después desde «Editar ficha».
+- **Cambiar la especie** de un animal existente pide confirmación y enumera lo que afecta: sin foto se muestra la otra silueta; la raza probablemente ya no corresponda (una casilla la borra, desmarcada por defecto); los bultos y heridas ya marcados conservan la silueta en la que se marcaron (la comprobación de coherencia solo avisa); todo lo demás se conserva, con el recordatorio de revisar las vacunas; el cambio llega al otro móvil con la siguiente copia.
+- **Archivar** (en «Editar ficha», con confirmación): el animal desaparece de Inicio y de todas las listas, pero conserva todos sus datos. Los archivados aparecen en Ajustes, desde donde se abren y se recuperan; la ficha de un animal archivado muestra un aviso con «Recuperar». Pensado para un animal que ha fallecido o ya no vive en casa.
+- **Eliminar** (en «Editar ficha», con una confirmación que indica cuántos registros de cada tipo se van con él): borra lógicamente el animal y, en cascada, todo lo que apunta a él (pesos, foto, recordatorios y sus realizaciones, historial, dieta, suplementos, seguimientos, marcas…); se quita de los cuidados compartidos con otros animales y un cuidado que se queda sin animales se borra. Se sincroniza como cualquier borrado y solo se deshace importando una copia anterior. La misma cascada se aplica al importar, de modo que un registro que el otro móvil añada a un animal eliminado aquí nunca queda huérfano.
 - **Foto** (en «Editar ficha»): «Cambiar foto» abre la galería o la cámara del móvil. La imagen se recorta en cuadrado, se reduce a 512 px y se guarda como WebP (o JPEG si el navegador no codifica WebP) con calidad 0,8, unos 30–80 KB. Hay una foto viva por animal: al cambiarla se actualiza el mismo registro y «Quitar foto» lo marca como borrado. Los cambios de foto se guardan al momento, aparte del formulario.
-- **Peso**: historial por animal con gráfico (6 meses / 1 año / todo; al tocar o con las flechas se ve cada valor y su fecha) y la lista de registros con la variación respecto al anterior, que hace de vista en tabla del gráfico. Los registros se pueden añadir, editar o borrar (borrado lógico). El **registro global** anota los pesos de varios animales en la misma fecha; los que se dejan vacíos se omiten.
+- **Peso**: historial por animal con gráfico (6 meses / 1 año / todo; al tocar o con las flechas se ve cada valor y su fecha) y la lista de registros con la variación respecto al anterior, que hace de vista en tabla del gráfico. Los registros se pueden añadir, editar o borrar (borrado lógico). Al añadir un peso individual, el campo se rellena con el último peso del animal **anterior** a la fecha elegida (y la sigue mientras el usuario no escriba); si no hay ninguno, queda vacío. El **registro global** anota los pesos de varios animales en la misma fecha; los que se dejan vacíos se omiten.
 - El peso admite coma o punto («4,5» o «4.5»), hasta 2 decimales y como máximo 200 kg. Avisos (no bloquean): peso fuera de 0,2–120 kg, o un segundo peso del mismo animal el mismo día.
 
 ### 5.2 Recordatorios
@@ -146,7 +153,7 @@ El tipo se elige con un **desplegable**: Digestivo, Respiratorio, Otros, Bultos 
 - **Ajustes › Idioma**: español (por defecto) o inglés. El cambio se aplica al momento, sin recargar.
 - **Por móvil**: la preferencia se guarda en `meta.language` (`readLanguage` / `saveLanguage`). No se exporta ni se fusiona, así que cada persona puede usar su idioma.
 - **Qué se traduce**: todos los textos de la interfaz, las etiquetas de los valores fijos (tipos, estados, subtipos, cambios de dieta…), los resúmenes para el veterinario y el fichero .ics. Las etiquetas cortas de los cambios de dieta también: Otra/Other, −, 3×, FD/ED.
-- **Qué no se traduce**: lo que escribe el usuario (nombres, notas, tipos personalizados). Los animales predefinidos se crean con nombres en español y se renombran en la ficha.
+- **Qué no se traduce**: lo que escribe el usuario (nombres, notas, tipos personalizados). Los animales de serie se crean con nombres en español y se renombran en la ficha.
 - **Datos independientes del idioma**: la base de datos y los ficheros exportados guardan códigos (`vaccine`, `healing`…), nunca textos traducidos. Un fichero exportado en un idioma se importa igual en el otro.
 - **Formatos**: fechas, números e importes con `Intl` según el idioma (`es-ES` o `en-GB`; los importes siempre en euros).
 - **Implementación**: un diccionario por idioma (`src/i18n/es.ts` y `en.ts`) con las mismas claves. TypeScript obliga a que el inglés tenga todas las claves del español, y una prueba lo comprueba también. Ningún texto visible se escribe directamente en los componentes.
@@ -175,7 +182,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 
 | Tabla | Para qué |
 |---|---|
-| `pets` | Ficha, tema y tomas al día |
+| `pets` | Ficha, especie, paleta (`theme`), orden, `archived` y tomas al día |
 | `weights` | Registros de peso |
 | `reminders`, `completions` | Recordatorios y cada vez que se completan (fecha real y programada) |
 | `history` | Hitos médicos y tratamientos con periodo |
@@ -196,7 +203,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 
 | Fase | Contenido | Hecho cuando… |
 |---|---|---|
-| 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y apariencia (sistema/claro/oscuro) con sus selectores en Ajustes, siembra de los 5 animales, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma y de modo claro/oscuro al momento |
+| 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y apariencia (sistema/claro/oscuro) con sus selectores en Ajustes, siembra de los animales de serie, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma y de modo claro/oscuro al momento |
 | 1 | Ficha (editar datos y foto), peso (individual y global) | Los 5 animales con sus datos, foto y pesos, con gráfico; la foto llega al otro móvil al importar |
 | 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics | Completar con retraso desplaza la serie |
 | 3 | Historial: entradas, tratamientos en curso, resúmenes corto y extendido | El resumen extendido muestra descripciones y últimas fechas |
@@ -212,12 +219,10 @@ Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar 
 - **Costes y seguro**: cobertura con tres estados (cubierto, no cubierto o pendiente) más el importe reembolsado. Si el reembolso es menor que el importe, se muestra «cubierto en parte». Resumen con selector «este animal / todos», y póliza con periodos de coste anual y lo cubierto calculado a partir de los gastos.
 - **Analíticas**: con la complejidad ya definida (catálogo con alias y conversiones, rango por laboratorio, vista normalizada, tabla por grupos e importación con prompt y vista previa).
 - **Cambios y sugerencias** que surjan del uso real de la v1.
-- Sigue con los 5 animales predefinidos.
 - Importa sin pérdidas los ficheros de la v1.
 
 ### v3 (APK)
 - Empaquetado con Capacitor a partir del mismo código, con notificaciones locales para los recordatorios y mejor acceso a ficheros.
-- **Animales configurables por importación**: un fichero define los animales (id, nombre, especie y tema). Se quita la lista fija, pero los ids de la v1 y la v2 se mantienen.
 - Importa sin pérdidas los ficheros de la v1 y la v2.
 
 ## 9. Decisiones tomadas
@@ -235,7 +240,7 @@ Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar 
 - Sin gravedad en los eventos digestivos ni tipos de seguimiento personalizados.
 - Sin estado activo/resuelto en el historial: los problemas activos salen de los seguimientos y marcas abiertos.
 - Una póliza por animal.
-- 5 animales predefinidos con ids fijos en la v1 y la v2; animales configurables por importación en la v3.
+- 5 animales de serie con ids fijos creados en el primer arranque; después se pueden añadir, editar (especie y paleta incluidas), archivar o eliminar. Eliminar es un borrado lógico que se propaga a los registros del animal, también al importar. Especies: gato o perro.
 - Los ficheros exportados se pueden importar en cualquier versión posterior.
 - Licencia MIT (`LICENSE`).
 

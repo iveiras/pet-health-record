@@ -1,5 +1,5 @@
 <script lang="ts">
-  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash';
+  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive';
   let { name, size = 24 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -34,6 +34,8 @@
     <path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" />
   {:else if name === 'trash'}
     <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+  {:else if name === 'archive'}
+    <rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
   {:else if name === 'clock'}
     <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
   {/if}

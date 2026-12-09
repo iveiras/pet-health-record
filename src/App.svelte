@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import BottomNav from './lib/components/BottomNav.svelte';
   import UpdatePrompt from './lib/components/UpdatePrompt.svelte';
-  import { petsQuery } from './lib/data';
+  import { allPetsQuery } from './lib/data';
   import { currentRoute, petOf, startRouter, tabOf } from './lib/router.svelte';
   import { updateBarColor } from './lib/appearance.svelte';
   import Home from './screens/Home.svelte';
@@ -17,7 +17,8 @@
 
   onMount(startRouter);
 
-  const pets = petsQuery();
+  // Archived pets keep their palette when their profile is opened from Settings.
+  const pets = allPetsQuery();
   const route = $derived(currentRoute());
   // Pet screens take the pet's palette; everything else uses the app palette.
   const petId = $derived(petOf(route));
@@ -36,6 +37,8 @@
     {#key route.id}
       <PetEdit id={route.id} />
     {/key}
+  {:else if route.name === 'petNew'}
+    <PetEdit id={null} />
   {:else if route.name === 'petWeight'}
     {#key route.id}
       <PetWeight id={route.id} />

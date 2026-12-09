@@ -31,6 +31,8 @@ export type AppTokens = {
   warningBorder: string;
   toastBg: string;
   toastInk: string;
+  /** Translucent layer behind dialogs. */
+  scrim: string;
 };
 
 export const APP: Record<Mode, AppTokens> = {
@@ -57,6 +59,7 @@ export const APP: Record<Mode, AppTokens> = {
     warningBorder: '#F1D6A8',
     toastBg: '#1F2A27',
     toastInk: '#FFFFFF',
+    scrim: '#1F2A2799',
   },
   dark: {
     bg: '#121615',
@@ -81,10 +84,11 @@ export const APP: Record<Mode, AppTokens> = {
     warningBorder: '#5C4518',
     toastBg: '#E6EBE8',
     toastInk: '#121615',
+    scrim: '#000000AA',
   },
 };
 
-/** Per-pet palette: page background, avatar background and accent. */
+/** Per-pet palette (chosen per pet, not tied to species): page background, avatar background and accent. */
 export type PetPalette = { bg: string; soft: string; accent: string };
 
 export const PET_THEMES: Record<string, Record<Mode, PetPalette>> = {
@@ -93,7 +97,22 @@ export const PET_THEMES: Record<string, Record<Mode, PetPalette>> = {
   cat3: { light: { bg: '#EAE3F7', soft: '#D0C2EE', accent: '#52358F' }, dark: { bg: '#201B2A', soft: '#3D3063', accent: '#C6B6F2' } },
   dog1: { light: { bg: '#DDF0E6', soft: '#B7DEC9', accent: '#185A3D' }, dark: { bg: '#15221C', soft: '#24493A', accent: '#8FD3B0' } },
   dog2: { light: { bg: '#FCEFD0', soft: '#F6DB9B', accent: '#6F4700' }, dark: { bg: '#29220F', soft: '#5A4614', accent: '#F2CC74' } },
+  teal: { light: { bg: '#DDF1F1', soft: '#B3DEDF', accent: '#1D5B5E' }, dark: { bg: '#132324', soft: '#21494B', accent: '#86D2D3' } },
+  rose: { light: { bg: '#FBE3EC', soft: '#F3BFD2', accent: '#8E2A52' }, dark: { bg: '#2A1A21', soft: '#55283B', accent: '#F2A6C3' } },
+  slate: { light: { bg: '#E6E9EE', soft: '#C7CED9', accent: '#38465A' }, dark: { bg: '#1B1F26', soft: '#36404F', accent: '#B5C3D8' } },
 };
+
+/**
+ * Order in which palettes are offered and assigned to new pets. The first five ids keep
+ * their original names (stored in existing data) but are not tied to a species.
+ */
+export const PALETTE_ORDER = ['cat1', 'cat2', 'cat3', 'dog1', 'dog2', 'teal', 'rose', 'slate'] as const;
+export type PaletteId = (typeof PALETTE_ORDER)[number];
+
+/** First palette not used by the given pets; cycles when all are taken. */
+export function nextPalette(usedThemes: string[]): PaletteId {
+  return PALETTE_ORDER.find((p) => !usedThemes.includes(p)) ?? PALETTE_ORDER[usedThemes.length % PALETTE_ORDER.length];
+}
 
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const pair = (l: string, d: string) => `light-dark(${l}, ${d})`;

@@ -8,7 +8,7 @@ Spanish version of this document: `ESPECIFICACION.md`
 
 ## 1. Goal and context
 
-A mobile-first web app that works as a digital health record for 5 pets (3 cats and 2 dogs). It covers medical history, reminders, diet, health tracking and care by third parties (pet sitters).
+A mobile-first web app that works as a digital health record for a household's pets (5 by default: 3 cats and 2 dogs, and they can be changed). It covers medical history, reminders, diet, health tracking and care by third parties (pet sitters).
 
 - It is used by **two people, each with their own phone**. There is no server: data is stored on each phone and synced manually by exporting and importing a JSON file (for example through Google Drive).
 - It is first validated as an **installable web app (PWA)** in v1 and v2. v3 packages it as an Android APK with Capacitor without rewriting the code.
@@ -19,23 +19,21 @@ A mobile-first web app that works as a digital health record for 5 pets (3 cats 
 |---|---|---|
 | Home, pet profiles and weight | Costs and insurance | Capacitor packaging |
 | Reminders (list, calendar, mark as done) | Lab tests (chart, table, prompt-based import, catalogue) | Local notifications |
-| Medical history (short and extended summary) | Changes and suggestions from v1 usage | Pets configured by import (no fixed list) |
+| Medical history (short and extended summary) | Changes and suggestions from v1 usage | |
 | Diet (variants and calendar) | | |
 | Health tracking: digestive, respiratory, other, lumps and wounds | | |
 | Pet sitting | | |
 | Export, import and merge between two phones | | |
 | Interface in Spanish and English | | |
 | Light, dark or system appearance | | |
-| **5 predefined pets** (3 cats and 2 dogs) | | |
+| Pets: 5 by default (3 cats and 2 dogs); they can be added, edited, archived or deleted | | |
 
 The schema already includes the cost and lab-test tables so no migration is needed later. Those screens are not built in v1.
 
-**Predefined pets (v1 and v2)**: the app ships with 5 pets (Gato 1, Gato 2, Gato 3, Perro 1 and Perro 2) with **fixed ids** (`PREDEFINED_PETS` in `schema.ts`).
-- Missing pets are created at start-up (`seedPets`). Pets cannot be added or removed.
-- Name, breed and the other details are edited in the profile. Species and theme are fixed.
-- Fixed ids are required for syncing: both phones have the same pets, so merging never duplicates them.
-- Seed pets carry a fixed old modification date, so any real edit wins when merging.
-- In v3 pets stop being fixed and are configured by importing a file. The v1 ids remain valid, so no data is lost.
+**Default pets**: on the very first run the app creates 5 pets (Gato 1, Gato 2, Gato 3, Perro 1 and Perro 2) with **fixed ids** (`PREDEFINED_PETS` in `schema.ts`). After that the list belongs to the user (§5.1).
+- They are created only once (a `firstRun` mark in `meta`), so a pet the user deleted never comes back, not even after "Replace all".
+- Fixed ids keep both phones in step: if both start from the defaults, merging never duplicates them. Seed pets carry a fixed old modification date, so any real edit wins when merging.
+- Pets added later get a random UUID and reach the other phone with the next backup, like any other record.
 
 ## 3. Architecture
 
@@ -46,20 +44,25 @@ The schema already includes the cost and lab-test tables so no migration is need
 - **Structure**: one folder per module (`pets`, `weight`, `reminders`, `history`, `diet`, `health`, `sitting`, `backup`, `i18n`, and later `costs` and `lab`).
 - **Hosting**: GitHub Pages, deployed automatically with GitHub Actions (see §10). Data never leaves the phone except when exported.
 - **Persistence**: request `navigator.storage.persist()` at start-up. Warn if more than 15 days have passed since the last export.
-- **Theme and photo**: each pet's colour palette (light and dark) is fixed and chosen through the `theme` field. The **photo is uploaded from "Edit profile"** and stored in the database (`photos` table), not in the code. That way it travels in backups to both phones and is never published in the repository. Without a photo, the species silhouette is shown.
+- **Theme and photo**: each pet's colour palette (light and dark) is chosen from 8 palettes (§4) and stored in the `theme` field. The **photo is uploaded from "Edit profile"** and stored in the database (`photos` table), not in the code. That way it travels in backups to both phones and is never published in the repository. Without a photo, the species silhouette is shown.
 
 ## 4. Navigation and design
 
 - **Bottom bar**: Home · Reminders · Pet sitting · Settings. Each pet is opened from "My pets" on Home, and all its screens show Home as the active tab.
 - **Per-pet theme**: on a pet's screens the background is pastel, the accent colour is the pet's own and the header shows its photo and name. In global views, each pet is identified by its colour and photo in tags and rows. Colour is never the only cue: the name is always shown too.
 
-| Pet | Light background | Light accent | Dark background | Dark accent |
+| Palette | Light background | Light accent | Dark background | Dark accent |
 |---|---|---|---|---|
-| Gato 1 | `#FBE4DF` | `#9A3624` | `#2A1D1A` | `#F4A592` |
-| Gato 2 | `#E3EEFB` | `#204A8C` | `#171F2B` | `#A3C4F3` |
-| Gato 3 | `#EAE3F7` | `#52358F` | `#201B2A` | `#C6B6F2` |
-| Perro 1 | `#DDF0E6` | `#185A3D` | `#15221C` | `#8FD3B0` |
-| Perro 2 | `#FCEFD0` | `#6F4700` | `#29220F` | `#F2CC74` |
+| Coral (`cat1`) | `#FBE4DF` | `#9A3624` | `#2A1D1A` | `#F4A592` |
+| Blue (`cat2`) | `#E3EEFB` | `#204A8C` | `#171F2B` | `#A3C4F3` |
+| Lilac (`cat3`) | `#EAE3F7` | `#52358F` | `#201B2A` | `#C6B6F2` |
+| Green (`dog1`) | `#DDF0E6` | `#185A3D` | `#15221C` | `#8FD3B0` |
+| Amber (`dog2`) | `#FCEFD0` | `#6F4700` | `#29220F` | `#F2CC74` |
+| Teal (`teal`) | `#DDF1F1` | `#1D5B5E` | `#132324` | `#86D2D3` |
+| Rose (`rose`) | `#FBE3EC` | `#8E2A52` | `#2A1A21` | `#F2A6C3` |
+| Slate (`slate`) | `#E6E9EE` | `#38465A` | `#1B1F26` | `#B5C3D8` |
+
+The palette ids `cat1`…`dog2` are historical names (they were the default pets' palettes); any pet can use any palette, and two pets may share one. A new pet is offered the first palette no active pet uses.
 
 All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`; a test checks WCAG AA contrast for every text/background pair in both modes.
 
@@ -68,11 +71,15 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 ## 5. Modules and business rules
 
 ### 5.1 Home, profiles and weight
-- **Home**: avatars of the 5 pets, a "Record weights" shortcut, upcoming and overdue reminders, and open health tracking items.
+- **Home**: avatars of the active pets plus an "Add" tile, a "Record weights" shortcut, upcoming and overdue reminders, and open health tracking items.
 - **Profile**: species and age (computed from the birth date: "6 years", "1 year and 3 months", "8 months"), current weight with the change since the previous record and a sparkline of the last 6 months, the details, and links to history, reminders, health tracking, diet and, in v2, lab tests and costs.
-- **Edit profile**: name (required), breed, sex, neutered, birth date (not in the future), microchip, allergies and chronic medication. Species and theme are fixed; pets cannot be created or deleted (see §2). Saving returns to the previous screen.
+- **Edit profile**: name (required), species (cat or dog), breed, sex, neutered, birth date (not in the future), microchip, allergies, chronic medication and colour palette. Saving returns to the previous screen.
+- **Add a pet** (the "Add" tile on Home): the same form, with species and sex required and no default, and the first palette no active pet uses already selected. It is added at the end of the list and its profile opens (going back lands on Home). The photo is added afterwards from "Edit profile".
+- **Changing the species** of an existing pet asks for confirmation and lists what it affects: without a photo the other silhouette is shown; the breed probably no longer applies (a checkbox clears it, unticked by default); lumps and wounds already marked keep the silhouette they were drawn on (the consistency check only warns about it); everything else is kept, with a reminder to check vaccine reminders; the change reaches the other phone with the next backup.
+- **Archive** (in "Edit profile", with confirmation): the pet disappears from Home and every list but keeps all its data. Archived pets are listed in Settings, where they can be opened and restored; an archived pet's profile shows a banner with "Restore". Meant for a pet that died or no longer lives at home.
+- **Delete** (in "Edit profile", with confirmation that lists how many records of each kind go with it): soft-deletes the pet and, in cascade, every record that points to it (weights, photo, reminders and their completions, history, diet, supplements, tracking, marks…); it is removed from pet sittings with other pets, and a sitting left without pets is deleted. It syncs like any deletion and can only be undone by importing an earlier backup. The same cascade runs when importing, so a record the other phone added for a pet deleted here never ends up orphaned.
 - **Photo** (in "Edit profile"): "Change photo" opens the phone's gallery or camera. The image is cropped square, resized to 512 px and stored as WebP (or JPEG if the browser cannot encode WebP) at quality 0.8, about 30–80 KB. There is one live photo per pet: changing it updates the same record and "Remove photo" marks it as deleted. Photo changes are saved immediately, independently of the form.
-- **Weight**: per-pet history with a chart (6 months / 1 year / all; tap or arrow keys show each value and date) and the list of records with the change from the previous one, which doubles as the chart's table view. Records can be added, edited or deleted (soft delete). A **global entry form** records the weights of several pets on the same date; empty fields are skipped.
+- **Weight**: per-pet history with a chart (6 months / 1 year / all; tap or arrow keys show each value and date) and the list of records with the change from the previous one, which doubles as the chart's table view. Records can be added, edited or deleted (soft delete). When adding a single weight, the field is pre-filled with the pet's last weight **before** the chosen date (and follows the date until the user types); if there is none, it stays empty. A **global entry form** records the weights of several pets on the same date; empty fields are skipped.
 - Weights accept a comma or a dot ("4,5" or "4.5"), up to 2 decimals and at most 200 kg. Non-blocking warnings: weight outside 0.2–120 kg, or a second weight for the same pet on the same day.
 
 ### 5.2 Reminders
@@ -148,7 +155,7 @@ The type is chosen from a **drop-down**: Digestive, Respiratory, Other, Lumps an
 - **Settings › Language**: Spanish (default) or English. The change applies immediately, without reloading.
 - **Per phone**: the preference is stored in `meta.language` (`readLanguage` / `saveLanguage`). It is neither exported nor merged, so each person can use their own language.
 - **Translated**: all interface text, labels for fixed values (types, statuses, subtypes, diet changes…), vet summaries and the .ics file. The short diet-change tags too: Otra/Other, −, 3×, FD/ED.
-- **Not translated**: anything the user types (names, notes, custom types). The predefined pets are created with Spanish names and can be renamed in the profile.
+- **Not translated**: anything the user types (names, notes, custom types). The default pets are created with Spanish names and can be renamed in the profile.
 - **Language-independent data**: the database and exported files store codes (`vaccine`, `healing`…), never translated text. A file exported in one language imports identically in the other.
 - **Formats**: dates, numbers and amounts use `Intl` with the current language (`es-ES` or `en-GB`; amounts always in euros).
 - **Implementation**: one dictionary per language (`src/i18n/es.ts` and `en.ts`) with the same keys. TypeScript forces English to have every Spanish key, and a test checks it too. No visible text is hard-coded in components.
@@ -177,7 +184,7 @@ The full definition is in `schema.ts`. Table overview:
 
 | Table | Purpose |
 |---|---|
-| `pets` | Profile, theme and meals per day |
+| `pets` | Profile, species, palette (`theme`), order, `archived` and meals per day |
 | `weights` | Weight records |
 | `reminders`, `completions` | Reminders and each completion (actual and scheduled date) |
 | `history` | Medical milestones and treatments with a period |
@@ -198,7 +205,7 @@ The full definition is in `schema.ts`. Table overview:
 
 | Phase | Content | Done when… |
 |---|---|---|
-| 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) and appearance (system/light/dark) with their selectors in Settings, seeding of the 5 pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language and light/dark mode instantly |
+| 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) and appearance (system/light/dark) with their selectors in Settings, seeding of the default pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language and light/dark mode instantly |
 | 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
 | 2 | Reminders: form, list, filters, mark as done with shifting, calendar, .ics | Completing late shifts the series |
 | 3 | History: entries, ongoing treatments, short and extended summaries | The extended summary shows descriptions and latest dates |
@@ -214,12 +221,10 @@ Each phase adds its texts in both languages. At the end of each phase: export a 
 - **Costs and insurance**: coverage with three states (covered, not covered or pending) plus the reimbursed amount. If the reimbursement is lower than the amount, it is shown as "partly covered". Summary with a "this pet / all pets" selector, and a policy with periods holding the yearly cost and the covered amount calculated from expenses.
 - **Lab tests**: with the complexity already defined (catalogue with aliases and unit conversions, range per laboratory, normalised view, table by parameter group, and prompt-based import with preview).
 - **Changes and suggestions** arising from real v1 usage.
-- Keeps the 5 predefined pets.
 - Imports v1 files without loss.
 
 ### v3 (APK)
 - Packaged with Capacitor from the same code, with local notifications for reminders and better file access.
-- **Pets configured by import**: a file defines the pets (id, name, species and theme). The fixed list is removed, but the v1 and v2 ids are kept.
 - Imports v1 and v2 files without loss.
 
 ## 9. Decisions taken
@@ -237,7 +242,7 @@ Each phase adds its texts in both languages. At the end of each phase: export a 
 - No severity in digestive events and no custom tracking types.
 - No active/resolved status in the history: active problems come from open tracking items and marks.
 - One insurance policy per pet.
-- 5 predefined pets with fixed ids in v1 and v2; pets configured by import in v3.
+- 5 default pets with fixed ids created on the first run; afterwards pets can be added, edited (species and palette included), archived or deleted. Deleting is a soft delete that cascades to the pet's records, also on import. Species: cat or dog.
 - Exported files can be imported in any later version.
 - MIT licence (`LICENSE`).
 

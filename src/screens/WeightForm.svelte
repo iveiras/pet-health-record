@@ -2,10 +2,10 @@
   import { onMount } from 'svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { deleteWeight, getWeight, petQuery, saveWeight, weightsQuery } from '../lib/data';
-  import { formatKg } from '../lib/format';
+  import { formatDate, formatKg } from '../lib/format';
   import { locale, t, tMaybe } from '../lib/i18n/index.svelte';
   import { back, href } from '../lib/router.svelte';
-  import { parseKg, today, weightWarnings } from '../lib/schema';
+  import { lastWeightBefore, parseKg, today, weightWarnings } from '../lib/schema';
 
   let { id, weightId }: { id: string; weightId: string | null } = $props();
 
@@ -21,6 +21,8 @@
   let saving = $state(false);
   let saveError = $state(false);
   let confirmDelete = $state(false);
+  // New entries start from the last weight before the chosen date, until the user types.
+  let kgTouched = $state(false);
 
   onMount(async () => {
     if (weightId) {
@@ -33,6 +35,11 @@
       }
     }
     loaded = true;
+  });
+
+  const draft = $derived(weightId || kgTouched || !loaded || !date ? null : lastWeightBefore($weights ?? [], id, date));
+  $effect(() => {
+    if (!weightId && !kgTouched && loaded) kgText = draft ? formatKg(draft.kg, locale()) : '';
   });
 
   const kg = $derived(parseKg(kgText));
@@ -90,9 +97,17 @@
             autocomplete="off"
             placeholder={formatKg(4.5, locale())}
             aria-invalid={submitted && kgError}
+            aria-describedby="kg-draft"
+            oninput={() => (kgTouched = true)}
+            onfocus={(e) => draft && e.currentTarget.select()}
           />
         </label>
       </div>
+      {#if draft}
+        <p class="note draft" id="kg-draft">
+          {t('weight.draftHint', { kg: formatKg(draft.kg, locale()), date: formatDate(draft.date, locale()) })}
+        </p>
+      {/if}
       {#if submitted && dateError}<p class="msg-error">{t('weight.dateInFuture')}</p>{/if}
       {#if submitted && kgError}<p class="msg-error">{t('weight.invalid')}</p>{/if}
       {#each warnings as w (w)}<p class="msg-warning">{tMaybe(w)}</p>{/each}
@@ -118,5 +133,8 @@
 <style>
   .note-field {
     margin-top: 14px;
+  }
+  .draft {
+    margin: -6px 0 0;
   }
 </style>

@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
+  import PetAvatar from '../lib/components/PetAvatar.svelte';
   import { exportBackup, undoLastImport } from '../lib/backup';
-  import { metaQuery } from '../lib/data';
+  import { allPetsQuery, metaQuery, photosQuery, photoSrc, setArchived } from '../lib/data';
   import { formatDateTime } from '../lib/format';
   import { appearance, setAppearance } from '../lib/appearance.svelte';
   import { language, locale, setLanguage, t } from '../lib/i18n/index.svelte';
@@ -10,6 +11,9 @@
   import type { MessageKey } from '../lib/i18n/es';
 
   const meta = metaQuery();
+  const allPets = allPetsQuery();
+  const photos = photosQuery();
+  const archived = $derived(($allPets ?? []).filter((p) => p.archived));
   const LANGUAGE_NAMES: Record<Language, string> = { es: 'Español', en: 'English' };
   const APPEARANCE_LABELS: Record<Appearance, MessageKey> = {
     system: 'settings.appearanceSystem',
@@ -81,6 +85,19 @@
   {/if}
   <p class="note">{t('settings.backupNote')}</p>
 
+  {#if archived.length}
+    <h2 class="section">{t('settings.archived')}</h2>
+    <ul class="list archived">
+      {#each archived as p (p.id)}
+        <li class="row">
+          <a href={href.pet(p.id)}><PetAvatar pet={p} photo={photoSrc($photos?.get(p.id))} size={36} /><span>{p.name}</span></a>
+          <button type="button" class="btn small" onclick={() => setArchived(p.id, false)}>{t('pet.unarchive')}</button>
+        </li>
+      {/each}
+    </ul>
+    <p class="note">{t('settings.archivedNote')}</p>
+  {/if}
+
   <h2 class="section">{t('settings.about')}</h2>
   <div class="list">
     <div class="row"><span class="label">{t('settings.version')}</span><span class="value">{__APP_VERSION__}</span></div>
@@ -95,6 +112,23 @@
   }
   .msg {
     margin: 10px 0 0;
+  }
+  .archived {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .archived a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .archived .btn {
+    margin: 0;
   }
   .mono {
     font-family: ui-monospace, monospace;

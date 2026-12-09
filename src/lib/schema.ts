@@ -49,7 +49,7 @@ export const Pet = z
     microchip: z.string().nullable(),
     allergies: text,
     chronicMedication: text,
-    theme: z.string().min(1), // key of the fixed colour palette, e.g. 'dog1'
+    theme: z.string().min(1), // palette id from themes.ts (PALETTE_ORDER), e.g. 'dog1' or 'teal'
     mealsPerDay: z.number().int().min(1).max(6), // used by the diet calendar
     order: z.number().int(),
     archived: z.boolean(),
@@ -571,6 +571,16 @@ export function weightWarnings(existing: WeightEntry[], candidate: { petId: stri
   return w;
 }
 
+/** Latest live weight of a pet strictly before `date` (draft for a new entry), or null. */
+export function lastWeightBefore(all: WeightEntry[], petId: string, date: string, excludeId?: string): WeightEntry | null {
+  let best: WeightEntry | null = null;
+  for (const w of all) {
+    if (w.deletedAt || w.petId !== petId || w.id === excludeId || w.date >= date) continue;
+    if (!best || w.date > best.date || (w.date === best.date && w.createdAt > best.createdAt)) best = w;
+  }
+  return best;
+}
+
 /** Live weights of a pet, oldest first (ties: created first). */
 export const sortedWeights = (all: WeightEntry[], petId: string) =>
   all.filter((w) => !w.deletedAt && w.petId === petId).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
@@ -837,6 +847,43 @@ const REFS: [TableName, string, TableName][] = [
   ['labResults', 'parameterId', 'labParameters'],
 ];
 
+/**
+ * Soft-deletes every live record whose parent is deleted (following REFS, repeatedly, so
+ * grandchildren go too) and removes deleted pets from sittings (a sitting left without
+ * pets is deleted). Used when a pet is deleted and after merging an import, so the other
+ * phone never keeps records that point to a deleted pet. Returns the changed row count per table.
+ */
+export function cascadeDeletes(t: Tables, at = now()): { tables: Tables; changed: Partial<Record<TableName, number>> } {
+  type Row = { id: string; deletedAt: string | null; updatedAt: string } & Record<string, unknown>;
+  const tables = Object.fromEntries(Object.entries(t).map(([k, rows]) => [k, [...(rows as Row[])]])) as Record<TableName, Row[]>;
+  const changed: Partial<Record<TableName, number>> = {};
+  const bump = (k: TableName) => (changed[k] = (changed[k] ?? 0) + 1);
+  const deadIds = (k: TableName) => new Set(tables[k].filter((r) => r.deletedAt).map((r) => r.id));
+  let again = true;
+  while (again) {
+    again = false;
+    for (const [table, field, target] of REFS) {
+      const dead = deadIds(target);
+      if (!dead.size) continue;
+      tables[table] = tables[table].map((r) => {
+        if (r.deletedAt || r[field] == null || !dead.has(r[field] as string)) return r;
+        bump(table);
+        again = true;
+        return { ...r, deletedAt: at, updatedAt: at };
+      });
+    }
+    const deadPets = deadIds('pets');
+    tables.sittings = tables.sittings.map((r) => {
+      const ids = r.petIds as string[];
+      if (r.deletedAt || !ids.some((id) => deadPets.has(id))) return r;
+      bump('sittings');
+      const left = ids.filter((id) => !deadPets.has(id));
+      return left.length ? { ...r, petIds: left, updatedAt: at } : { ...r, deletedAt: at, updatedAt: at };
+    });
+  }
+  return { tables: tables as unknown as Tables, changed };
+}
+
 /** Validates the FINAL state (local + incoming already merged), not just the file. */
 export function checkConsistency(t: Tables): Problem[] {
   const P: Problem[] = [];
@@ -904,7 +951,8 @@ export function checkConsistency(t: Tables): Problem[] {
   const marks = new Map(alive('bodyMarks').map((m) => [m.id, m]));
   for (const m of marks.values()) {
     const p = pets.get(m.petId);
-    if (p && !m.template.startsWith(p.species)) err('bodyMarks', m.id, 'check.templateSpecies', { template: m.template, species: p.species });
+    // A mark keeps the silhouette it was drawn on, even if the pet's species was corrected later.
+    if (p && !m.template.startsWith(p.species)) warn('bodyMarks', m.id, 'check.templateSpecies', { template: m.template, species: p.species });
     if (m.kind === 'lump' && m.subtype) warn('bodyMarks', m.id, 'check.lumpWithSubtype');
   }
   for (const n of alive('bodyMarkNotes')) {
