@@ -53,7 +53,7 @@ describe('weight input', () => {
 
 describe('profile', () => {
   const details: PetDetails = {
-    name: '  Luna ', breed: 'Común europeo', sex: 'female', neutered: true, birthDate: '2020-03-14',
+    name: '  Luna ', species: 'cat', theme: 'cat1', breed: 'Común europeo', sex: 'female', neutered: true, birthDate: '2020-03-14',
     microchip: ' 941000012345678 ', allergies: '', chronicMedication: '',
   };
   it('saves trimmed details and marks the record as modified', async () => {
@@ -145,5 +145,16 @@ describe('routes and formatting', async () => {
     expect(formatAge({ years: 6, months: 8 }, fake)).toBe('age.years{"n":6}');
     expect(formatAge({ years: 1, months: 3 }, fake)).toBe('age.and{"a":"age.year","b":"age.months{\\"n\\":3}"}');
     expect(formatAge({ years: 0, months: 0 }, fake)).toBe('age.lessThanMonth');
+  });
+});
+
+describe('weight draft', () => {
+  it('proposes the last weight strictly before the chosen date', () => {
+    const w = (date: string, kg: number): S.WeightEntry => ({ ...S.newRecord(), petId: dog.id, date, kg, note: '' });
+    const list = [w('2026-10-15', 24.3), w('2026-06-01', 23.8), w('2026-12-09', 24.5), { ...w('2026-11-20', 30), deletedAt: S.now() }];
+    expect(S.lastWeightBefore(list, dog.id, '2026-12-09')?.kg).toBe(24.3);
+    expect(S.lastWeightBefore(list, dog.id, '2026-12-10')?.kg).toBe(24.5);
+    expect(S.lastWeightBefore(list, dog.id, '2026-06-01')).toBeNull();
+    expect(S.lastWeightBefore(list, cat.id, '2026-12-10')).toBeNull();
   });
 });

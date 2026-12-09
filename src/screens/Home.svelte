@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import { metaQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
   import { backupWarningDays, formatLongDate } from '../lib/format';
@@ -32,6 +33,12 @@
         </a>
       </li>
     {/each}
+    <li>
+      <a href={href.petNew} aria-label={t('pet.addLabel')}>
+        <span class="add" aria-hidden="true"><Icon name="plus" size={26} /></span>
+        <span class="add-label">{t('pet.add')}</span>
+      </a>
+    </li>
   </ul>
 
   <a class="btn quick" href={href.weights}>{t('home.recordWeights')}</a>
@@ -70,6 +77,19 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .add {
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    border: 2px dashed var(--muted);
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .add-label {
+    color: var(--muted);
   }
   .quick {
     margin-top: 12px;

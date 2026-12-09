@@ -5,28 +5,37 @@
 import Dexie, { liveQuery } from 'dexie';
 import type { ProcessedPhoto } from './image';
 import {
+  cascadeDeletes,
   db,
   deviceId,
   newRecord,
   now,
   Pet as PetSchema,
   Photo as PhotoSchema,
+  readAll,
+  SCHEMAS,
   seedPets,
   sortedWeights,
   touch,
   WeightEntry as WeightSchema,
   type Pet,
   type Photo,
+  type TableName,
   type WeightEntry,
 } from './schema';
+import { nextPalette } from './themes';
 
-/** Opens the database, creates missing predefined pets and asks for persistent storage. */
+/**
+ * Opens the database and, on the very first run only, creates the 5 default pets
+ * (afterwards pets are the user's to add, archive, delete or change). Asks for persistent storage.
+ */
 export async function initData() {
   await db.open();
-  const existing = await db.pets.toArray();
-  const missing = seedPets(existing);
-  if (missing.length) await db.pets.bulkAdd(missing);
-  if (!(await db.meta.get('firstRun'))) await db.meta.put({ key: 'firstRun', value: now() });
+  if (!(await db.meta.get('firstRun'))) {
+    const missing = seedPets(await db.pets.toArray());
+    if (missing.length) await db.pets.bulkAdd(missing);
+    await db.meta.put({ key: 'firstRun', value: now() });
+  }
   await deviceId(); // created once per installation
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.persist && !(await navigator.storage.persisted())) {
@@ -37,8 +46,12 @@ export async function initData() {
   }
 }
 
+/** Active pets (not deleted, not archived), in their order. */
 export const petsQuery = () =>
   liveQuery(async () => (await db.pets.orderBy('order').toArray()).filter((p) => !p.deletedAt && !p.archived));
+
+/** Every pet that is not deleted, archived ones included (for themes and Settings). */
+export const allPetsQuery = () => liveQuery(async () => (await db.pets.orderBy('order').toArray()).filter((p) => !p.deletedAt));
 
 export const petQuery = (id: string) => liveQuery(async () => {
   const p = await db.pets.get(id);
@@ -70,26 +83,84 @@ export const photoSrc = (p: Photo | undefined) => (p ? `data:${p.mime};base64,${
 
 /* ───────── Pet details ───────── */
 
-/** Editable fields of a profile. Species, theme, order and id are fixed. */
-export type PetDetails = Pick<Pet, 'name' | 'breed' | 'sex' | 'neutered' | 'birthDate' | 'microchip' | 'allergies' | 'chronicMedication'>;
+/** Editable fields of a profile (id, order and housekeeping fields are not). */
+export type PetDetails = Pick<
+  Pet,
+  'name' | 'species' | 'theme' | 'breed' | 'sex' | 'neutered' | 'birthDate' | 'microchip' | 'allergies' | 'chronicMedication'
+>;
+
+const cleanDetails = (d: PetDetails) => ({
+  name: d.name.trim(),
+  species: d.species,
+  theme: d.theme,
+  breed: d.breed.trim(),
+  sex: d.sex,
+  neutered: d.neutered,
+  birthDate: d.birthDate || null,
+  microchip: d.microchip?.trim() || null,
+  allergies: d.allergies.trim(),
+  chronicMedication: d.chronicMedication.trim(),
+});
+
+/** Palette for a new pet: the first one not used by the active pets. */
+export async function suggestedPalette() {
+  return nextPalette((await db.pets.toArray()).filter((p) => !p.deletedAt && !p.archived).map((p) => p.theme));
+}
+
+/** Adds a pet at the end of the list. Returns its id. */
+export async function createPet(d: PetDetails): Promise<string> {
+  const pets = await db.pets.toArray();
+  const pet = PetSchema.parse({
+    ...newRecord(),
+    ...cleanDetails(d),
+    order: pets.reduce((m, p) => Math.max(m, p.order), -1) + 1,
+    mealsPerDay: 2,
+    archived: false,
+  });
+  await db.pets.add(pet);
+  return pet.id;
+}
 
 export async function updatePetDetails(id: string, d: PetDetails) {
   const cur = await db.pets.get(id);
-  if (!cur) throw new Error('pet.notFound');
-  const next = PetSchema.parse(
-    touch({
-      ...cur,
-      name: d.name.trim(),
-      breed: d.breed.trim(),
-      sex: d.sex,
-      neutered: d.neutered,
-      birthDate: d.birthDate || null,
-      microchip: d.microchip?.trim() || null,
-      allergies: d.allergies.trim(),
-      chronicMedication: d.chronicMedication.trim(),
-    }),
-  );
-  await db.pets.put(next);
+  if (!cur || cur.deletedAt) throw new Error('pet.notFound');
+  await db.pets.put(PetSchema.parse(touch({ ...cur, ...cleanDetails(d) })));
+}
+
+/** Archive: hidden from Home and lists, every record kept; can be restored from Settings. */
+export async function setArchived(id: string, archived: boolean) {
+  const cur = await db.pets.get(id);
+  if (cur && !cur.deletedAt) await db.pets.put(touch({ ...cur, archived }));
+}
+
+/** Body marks of a pet (they keep the silhouette they were drawn on if the species changes). */
+export const bodyMarkCount = async (petId: string) => (await db.bodyMarks.where('petId').equals(petId).toArray()).filter((m) => !m.deletedAt).length;
+
+/** What deleting a pet would also delete: changed row count per table (the pet itself excluded). */
+export async function deletionImpact(id: string) {
+  const tables = await readAll();
+  const at = now();
+  tables.pets = tables.pets.map((p) => (p.id === id ? { ...p, deletedAt: at } : p));
+  return cascadeDeletes(tables, at).changed;
+}
+
+/** Deletes a pet and, in cascade, every record that belongs to it (soft delete, so it syncs). */
+export async function deletePet(id: string) {
+  await db.transaction('rw', db.tables, async () => {
+    const tables = await readAll();
+    const pet = tables.pets.find((p) => p.id === id);
+    if (!pet || pet.deletedAt) return;
+    const at = now();
+    tables.pets = tables.pets.map((p) => (p.id === id ? { ...p, deletedAt: at, updatedAt: at } : p));
+    const { tables: next } = cascadeDeletes(tables, at);
+    await db.pets.put(next.pets.find((p) => p.id === id)!);
+    for (const k of Object.keys(SCHEMAS) as TableName[]) {
+      if (k === 'pets') continue;
+      const before = new Map((tables[k] as { id: string; updatedAt: string }[]).map((r) => [r.id, r.updatedAt]));
+      const rows = (next[k] as { id: string; updatedAt: string }[]).filter((r) => before.get(r.id) !== r.updatedAt);
+      if (rows.length) await db.table(k).bulkPut(rows);
+    }
+  });
 }
 
 /* ───────── Photos (one live photo per pet) ───────── */

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Pet } from '../schema';
 
-  let { pet, photo = null, size = 56 }: { pet: Pet; photo?: string | null; size?: number } = $props();
+  let { pet, photo = null, size = 56 }: { pet: Pick<Pet, 'theme' | 'species'>; photo?: string | null; size?: number } = $props();
 </script>
 
 <!-- data-pet-theme gives this pet's --soft and --accent in light and dark mode -->

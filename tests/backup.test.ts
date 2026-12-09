@@ -85,14 +85,14 @@ describe('export and import', () => {
     expect(await db.meta.get('undoAt')).toBeUndefined();
   });
 
-  it('replace-all keeps the predefined pets even if the file lacks them', async () => {
+  it('replace-all does not bring back the default pets (they are only seeded on the first run)', async () => {
     const empty = Object.fromEntries(Object.keys(S.SCHEMAS).map((k) => [k, []])) as unknown as S.Tables;
     const file = { app: S.APP_ID, schemaVersion: 1, exportedAt: S.now(), deviceId: 'x', hash: await S.computeHash(empty), tables: empty };
     const res = await prepareImport(JSON.stringify(file));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     await applyImport(res.preview, 'replace', {});
-    expect(await db.pets.count()).toBe(5);
+    expect(await db.pets.count()).toBe(0);
   });
 
   it('refuses to apply a state with errors', async () => {

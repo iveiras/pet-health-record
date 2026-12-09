@@ -2,11 +2,11 @@
 
 A mobile-first, offline web app (PWA) to keep the health record of the pets you live with: medical history, reminders, diet, health tracking and pet sitting. It syncs between two phones without any server, by exporting and importing a single JSON file.
 
-> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, 5 predefined pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry). Next: Phase 2 (reminders).
+> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, default pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry), plus customisable pets (add, change species or colour, archive, delete). Next: Phase 2 (reminders).
 
 ## Features (v1)
 
-- **Pets and weight**: profile with photo, weight chart, and a global form to weigh every pet at once.
+- **Pets and weight**: starts with 3 cats and 2 dogs, which can be renamed, changed, archived or deleted, and new pets added. Profile with photo, weight chart, and a global form to weigh every pet at once.
 - **Reminders**: vaccines, antiparasitics, food purchases, check-ups and custom types, for one or several pets. When a reminder is completed late or early, the whole series shifts accordingly. List and calendar views, plus optional export to Google Calendar (.ics).
 - **Medical history**: timeline with multi-day treatments (shown as *ongoing*), and short and extended summaries to share with a new vet.
 - **Diet**: food variants with their mix and cost, a calendar of what each pet ate or will eat (with exceptions such as smaller portions or easy-to-digest meals), supplements with dosage history, and the total cost per meal, day and month.
@@ -20,9 +20,9 @@ A mobile-first, offline web app (PWA) to keep the health record of the pets you 
 
 | Version | Platform | Scope |
 |---|---|---|
-| v1 | Web (PWA) | Everything above, with 5 predefined pets (3 cats and 2 dogs) |
+| v1 | Web (PWA) | Everything above |
 | v2 | Web (PWA) | Costs and insurance, lab tests with charts and range comparison across laboratories, improvements from real use |
-| v3 | Android APK (Capacitor) | Local notifications, pets configured by import |
+| v3 | Android APK (Capacitor) | Local notifications |
 
 Files exported from any version can always be imported in later versions.
 

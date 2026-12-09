@@ -7,6 +7,7 @@ import {
   APP_ID,
   applyChoices,
   apply,
+  cascadeDeletes,
   checkConsistency,
   db,
   exportAll,
@@ -87,7 +88,10 @@ export async function prepareImport(content: string): Promise<PrepareResult> {
     preview: {
       file: read.file,
       plan,
-      problems: { merge: checkConsistency(plan.result), replace: checkConsistency(read.file.tables) },
+      problems: {
+        merge: checkConsistency(cascadeDeletes(plan.result).tables),
+        replace: checkConsistency(cascadeDeletes(read.file.tables).tables),
+      },
       sameDevice: thisDevice === read.file.deviceId,
     },
   };
@@ -97,7 +101,9 @@ export const hasErrors = (ps: Problem[]) => ps.some((p) => p.level === 'error');
 
 /** Final state for the chosen mode, with the user's conflict choices applied. */
 export function finalState(preview: ImportPreview, mode: 'merge' | 'replace', choices: Record<string, 'local' | 'incoming'>): Tables {
-  return mode === 'replace' ? preview.file.tables : applyChoices(preview.plan, choices);
+  // Records of a pet deleted on either phone are deleted too (e.g. a weight added
+  // on this phone for a pet the other phone deleted).
+  return cascadeDeletes(mode === 'replace' ? preview.file.tables : applyChoices(preview.plan, choices)).tables;
 }
 
 /**

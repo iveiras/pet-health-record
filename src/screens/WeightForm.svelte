@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import KgInput from '../lib/components/KgInput.svelte';
   import { deleteWeight, getWeight, petQuery, saveWeight, weightsQuery } from '../lib/data';
-  import { formatKg } from '../lib/format';
+  import { formatDate, formatKg } from '../lib/format';
   import { locale, t, tMaybe } from '../lib/i18n/index.svelte';
   import { back, href } from '../lib/router.svelte';
-  import { parseKg, today, weightWarnings } from '../lib/schema';
+  import { lastWeightBefore, parseKg, today, weightWarnings } from '../lib/schema';
 
   let { id, weightId }: { id: string; weightId: string | null } = $props();
 
@@ -34,6 +35,9 @@
     }
     loaded = true;
   });
+
+  // New entries preview the last weight before the chosen date; tapping the field copies it.
+  const draft = $derived(weightId || !loaded || !date ? null : lastWeightBefore($weights ?? [], id, date));
 
   const kg = $derived(parseKg(kgText));
   const kgError = $derived(kg === null);
@@ -84,15 +88,14 @@
         </label>
         <label class="field">
           <span>{t('weight.kg')}</span>
-          <input
-            bind:value={kgText}
-            inputmode="decimal"
-            autocomplete="off"
-            placeholder={formatKg(4.5, locale())}
-            aria-invalid={submitted && kgError}
-          />
+          <KgInput bind:value={kgText} draftKg={draft?.kg ?? null} aria-invalid={submitted && kgError} aria-describedby="kg-draft" />
         </label>
       </div>
+      {#if draft}
+        <p class="note draft" id="kg-draft">
+          {t('weight.draftHint', { kg: formatKg(draft.kg, locale()), date: formatDate(draft.date, locale()) })}
+        </p>
+      {/if}
       {#if submitted && dateError}<p class="msg-error">{t('weight.dateInFuture')}</p>{/if}
       {#if submitted && kgError}<p class="msg-error">{t('weight.invalid')}</p>{/if}
       {#each warnings as w (w)}<p class="msg-warning">{tMaybe(w)}</p>{/each}
@@ -118,5 +121,8 @@
 <style>
   .note-field {
     margin-top: 14px;
+  }
+  .draft {
+    margin: -6px 0 0;
   }
 </style>
