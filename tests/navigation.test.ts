@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { href, parse, pickerModeOf, sameSection, tabOf } from '../src/lib/router.svelte';
+import { contextPet, followRoute, setContextPet } from '../src/lib/petContext.svelte';
+
+const ID = '549d108f-74d8-44f6-a776-fb10b68a3ec5';
+const OTHER = '7f1dbafd-5faa-4605-a8a1-4a28a001fc70';
+const r = (h: string) => parse(h);
+
+describe('bottom bar', () => {
+  it('lights the centre pet button on a pet screen and Overview elsewhere', () => {
+    expect(tabOf(r(href.pet(ID)))).toBe('pet');
+    expect(tabOf(r(href.weightNew(ID)))).toBe('pet');
+    expect(tabOf(r(href.home))).toBe('home');
+    expect(tabOf(r(href.weights))).toBe('home');
+    expect(tabOf(r(href.petNew))).toBe('home');
+    expect(tabOf(r(href.import))).toBe('settings');
+    expect(tabOf(r(href.reminders))).toBe('reminders');
+  });
+
+  it('gives the centre button the right job on each screen', () => {
+    expect(pickerModeOf(r(href.pet(ID)))).toBe('switch');
+    expect(pickerModeOf(r(href.petWeight(ID)))).toBe('switch');
+    expect(pickerModeOf(r(href.reminders))).toBe('filter');
+    expect(pickerModeOf(r(href.sittings))).toBe('filter');
+    expect(pickerModeOf(r(href.home))).toBe('open');
+    expect(pickerModeOf(r(href.settings))).toBe('open');
+    // Forms and flows: disabled so unsaved changes are never lost.
+    for (const h of [href.petEdit(ID), href.weightNew(ID), href.weights, href.petNew, href.import]) expect(pickerModeOf(r(h))).toBe('disabled');
+  });
+
+  it('keeps the section when switching pets', () => {
+    expect(sameSection(r(href.petWeight(ID)), OTHER)).toBe(href.petWeight(OTHER));
+    expect(sameSection(r(href.pet(ID)), OTHER)).toBe(href.pet(OTHER));
+  });
+});
+
+describe('pet in context', () => {
+  it('follows pet screens, survives reminders and sittings, and is cleared by Overview and Settings', () => {
+    setContextPet(null);
+    followRoute(r(href.petWeight(ID)));
+    expect(contextPet()).toBe(ID);
+    followRoute(r(href.reminders));
+    followRoute(r(href.sittings));
+    followRoute(r(href.weights));
+    expect(contextPet()).toBe(ID);
+    followRoute(r(href.home));
+    expect(contextPet()).toBeNull();
+    setContextPet(OTHER);
+    followRoute(r(href.settings));
+    expect(contextPet()).toBeNull();
+  });
+});

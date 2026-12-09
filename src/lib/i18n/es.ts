@@ -12,7 +12,7 @@ export const es = {
   'common.never': 'Nunca',
   'common.none': '—',
 
-  'nav.home': 'Inicio',
+  'nav.home': 'Vista general',
   'nav.reminders': 'Recordatorios',
   'nav.sittings': 'Cuidados',
   'nav.settings': 'Ajustes',
@@ -23,7 +23,7 @@ export const es = {
   'sex.male': 'Macho',
   'sex.female': 'Hembra',
 
-  'home.title': 'Inicio',
+  'home.title': 'Vista general',
   'home.myPets': 'Mis animales',
   'home.upcoming': 'Próximos recordatorios y seguimientos',
   'home.upcomingSoon': 'Aquí verás los recordatorios que vencen y los seguimientos abiertos de todos tus animales.',
@@ -273,6 +273,13 @@ export const es = {
   'palette.slate': 'Pizarra',
   'species.catLower': 'gato',
   'species.dogLower': 'perro',
+
+  'nav.pets': 'Animales',
+  'nav.filter': 'Filtrar',
+  'picker.choose': 'Elegir animal',
+  'picker.filter': 'Filtrar por animal',
+  'picker.clear': 'Quitar filtro',
+  'filter.only': 'Solo {name}',
 
   'update.available': 'Hay una versión nueva de la app.',
   'update.reload': 'Actualizar',

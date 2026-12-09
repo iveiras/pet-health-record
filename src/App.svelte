@@ -3,7 +3,8 @@
   import BottomNav from './lib/components/BottomNav.svelte';
   import UpdatePrompt from './lib/components/UpdatePrompt.svelte';
   import { allPetsQuery } from './lib/data';
-  import { currentRoute, petOf, startRouter, tabOf } from './lib/router.svelte';
+  import { currentRoute, petOf, pickerModeOf, startRouter } from './lib/router.svelte';
+  import { contextPet, followRoute } from './lib/petContext.svelte';
   import { updateBarColor } from './lib/appearance.svelte';
   import Home from './screens/Home.svelte';
   import Import from './screens/Import.svelte';
@@ -20,8 +21,10 @@
   // Archived pets keep their palette when their profile is opened from Settings.
   const pets = allPetsQuery();
   const route = $derived(currentRoute());
-  // Pet screens take the pet's palette; everything else uses the app palette.
-  const petId = $derived(petOf(route));
+  $effect(() => followRoute(route));
+  // Pet screens take the pet's palette, and so do reminders and sittings filtered by a pet;
+  // everything else uses the app palette.
+  const petId = $derived(petOf(route) ?? (pickerModeOf(route) === 'filter' ? (contextPet() ?? undefined) : undefined));
   const theme = $derived(petId ? $pets?.find((p) => p.id === petId)?.theme : undefined);
   $effect(() => updateBarColor(theme));
 </script>
@@ -50,14 +53,14 @@
   {:else if route.name === 'weights'}
     <WeightsAll />
   {:else if route.name === 'reminders'}
-    <Placeholder title="nav.reminders" text="placeholder.reminders" />
+    <Placeholder title="nav.reminders" text="placeholder.reminders" filterable />
   {:else if route.name === 'sittings'}
-    <Placeholder title="nav.sittings" text="placeholder.sittings" />
+    <Placeholder title="nav.sittings" text="placeholder.sittings" filterable />
   {:else if route.name === 'settings'}
     <Settings />
   {:else if route.name === 'import'}
     <Import />
   {/if}
   <UpdatePrompt />
-  <BottomNav active={tabOf(route)} />
+  <BottomNav {route} />
 </div>

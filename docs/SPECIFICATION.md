@@ -17,7 +17,7 @@ A mobile-first web app that works as a digital health record for a household's p
 
 | v1 · web (PWA) | v2 · web (PWA) | v3 · APK |
 |---|---|---|
-| Home, pet profiles and weight | Costs and insurance | Capacitor packaging |
+| Overview, pet profiles and weight | Costs and insurance | Capacitor packaging |
 | Reminders (list, calendar, mark as done) | Lab tests (chart, table, prompt-based import, catalogue) | Local notifications |
 | Medical history (short and extended summary) | Changes and suggestions from v1 usage | |
 | Diet (variants and calendar) | | |
@@ -48,7 +48,13 @@ The schema already includes the cost and lab-test tables so no migration is need
 
 ## 4. Navigation and design
 
-- **Bottom bar**: Home · Reminders · Pet sitting · Settings. Each pet is opened from "My pets" on Home, and all its screens show Home as the active tab.
+- **Bottom bar**: Overview · Reminders · **pet button** · Pet sitting · Settings. The centre button is raised and always shows the pet in context, or none (a paw, "Pets"). Tapping it opens a plain picker: the active pets and, when a filter is set, "Clear filter"; nothing else. What choosing a pet does depends on the screen:
+  - **Overview and Settings**: no pet is shown; the chosen pet's profile opens.
+  - **A pet's screens** (profile, weight, and later history, diet…): shows that pet and is the active tab. Choosing another pet stays in the same section (weight → weight) and replaces the screen instead of piling up history, so the screen's own back link goes up to its parent.
+  - **Reminders and Pet sitting**: it filters. Without a filter it reads "Filter"; with one, the screen takes the pet's colours and shows "Only <pet> ×". The filter is removed with that ×, with "Clear filter" or by choosing the same pet again. There is no "All" option: no pet selected means everything is shown.
+  - **Forms and flows** (edit profile, new pet, weights, import): the button is disabled so unsaved changes are never lost.
+  - **The pet travels with you**: visiting a pet sets it; coming to Reminders or Pet sitting from it arrives already filtered. Overview and Settings clear it. It lives for the session only (not stored, not exported).
+  - **Actions with a filter set always let you choose the pets**: the detail screen opens with the filtered pet selected and the others available (see §5.2 and §5.6).
 - **Per-pet theme**: on a pet's screens the background is pastel, the accent colour is the pet's own and the header shows its photo and name. In global views, each pet is identified by its colour and photo in tags and rows. Colour is never the only cue: the name is always shown too.
 
 | Palette | Light background | Light accent | Dark background | Dark accent |
@@ -70,13 +76,13 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 
 ## 5. Modules and business rules
 
-### 5.1 Home, profiles and weight
-- **Home**: avatars of the active pets plus an "Add" tile, a "Record weights" shortcut, upcoming and overdue reminders, and open health tracking items.
+### 5.1 Overview, profiles and weight
+- **Overview** (formerly Home): the active pets as a list (avatar, name, species, age and last weight) with an "Add" link, a "Record weights" shortcut, upcoming and overdue reminders, and open health tracking items.
 - **Profile**: species and age (computed from the birth date: "6 years", "1 year and 3 months", "8 months"), current weight with the change since the previous record and a sparkline of the last 6 months, the details, and links to history, reminders, health tracking, diet and, in v2, lab tests and costs.
 - **Edit profile**: name (required), species (cat or dog), breed, sex, neutered, birth date (not in the future), microchip, allergies, chronic medication and colour palette. Saving returns to the previous screen.
-- **Add a pet** (the "Add" tile on Home): the same form, with species and sex required and no default, and the first palette no active pet uses already selected. It is added at the end of the list and its profile opens (going back lands on Home). The photo is added afterwards from "Edit profile".
+- **Add a pet** ("Add" on the Overview): the same form, with species and sex required and no default, and the first palette no active pet uses already selected. It is added at the end of the list and its profile opens (going back lands on the Overview). The photo is added afterwards from "Edit profile".
 - **Changing the species** of an existing pet asks for confirmation and lists what it affects: without a photo the other silhouette is shown; the breed probably no longer applies (a checkbox clears it, unticked by default); lumps and wounds already marked keep the silhouette they were drawn on (the consistency check only warns about it); everything else is kept, with a reminder to check vaccine reminders; the change reaches the other phone with the next backup.
-- **Archive** (in "Edit profile", with confirmation): the pet disappears from Home and every list but keeps all its data. Archived pets are listed in Settings, where they can be opened and restored; an archived pet's profile shows a banner with "Restore". Meant for a pet that died or no longer lives at home.
+- **Archive** (in "Edit profile", with confirmation): the pet disappears from the Overview, the pet button and every list but keeps all its data. Archived pets are listed in Settings, where they can be opened and restored; an archived pet's profile shows a banner with "Restore". Meant for a pet that died or no longer lives at home.
 - **Delete** (in "Edit profile", with confirmation that lists how many records of each kind go with it): soft-deletes the pet and, in cascade, every record that points to it (weights, photo, reminders and their completions, history, diet, supplements, tracking, marks…); it is removed from pet sittings with other pets, and a sitting left without pets is deleted. It syncs like any deletion and can only be undone by importing an earlier backup. The same cascade runs when importing, so a record the other phone added for a pet deleted here never ends up orphaned.
 - **Photo** (in "Edit profile"): "Change photo" opens the phone's gallery or camera. The image is cropped square, resized to 512 px and stored as WebP (or JPEG if the browser cannot encode WebP) at quality 0.8, about 30–80 KB. There is one live photo per pet: changing it updates the same record and "Remove photo" marks it as deleted. Photo changes are saved immediately, independently of the form.
 - **Weight**: per-pet history with a chart (6 months / 1 year / all; tap or arrow keys show each value and date) and the list of records with the change from the previous one, which doubles as the chart's table view. Records can be added, edited or deleted (soft delete). A **global entry form** records the weights of several pets on the same date; empty fields are skipped.
@@ -87,9 +93,10 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 - **Fields**: name, type, pets, next date, repetition (or "once only") and notes.
 - **Several pets**: one record is created per pet, linked by `groupId`, so each pet has its own "done" state.
 - **Types**: vaccine, antiparasitic, food, faecal test, check-up, lab test and "Other…". With "Other…" the user types the type name, which then appears in the filters.
-- **Filters**: by pet and by type. Only existing types are shown.
+- **Filters**: by pet (with the centre pet button of the bottom bar, §4) and by type. Only existing types are shown.
 - **Mark as done**: asks for the actual date and stores it together with the scheduled one. **The next date is the actual date plus the interval**, so being N days late (or early) shifts the whole series by N days (`completeReminder`). A non-repeating reminder becomes inactive.
-- When completing a group reminder, the user can choose which pets in the group were done.
+- When completing a group reminder, the user can choose which pets in the group were done. All of them come selected, except when the list is filtered by a pet: then only that pet is selected and the rest stay pending unless ticked.
+- A new reminder created while the list is filtered by a pet comes with that pet selected; other pets can be added.
 - **Views**: list (overdue and upcoming, highlighting those due within 7 days) and monthly calendar with a coloured dot per pet.
 - **Export to Google Calendar** (.ics) from the ⋯ menu, kept low-key.
 - **Form**: the same form creates and edits. When editing, past completions and a delete button are added.
@@ -138,7 +145,7 @@ The type is chosen from a **drop-down**: Digestive, Respiratory, Other, Lumps an
   - **Shared colours** with a legend in the list and the editor: red `#B42318` (open / under study), amber `#B45309` (healing / under observation) and grey `#5A645F` (closed / removed). Closed or removed marks can be hidden.
 
 ### 5.6 Pet sitting
-- Own menu in the bottom bar, with filters by pet and by arrangement, split into upcoming and past.
+- Own menu in the bottom bar, with filters by pet (centre pet button, §4) and by arrangement, split into upcoming and past. A new sitting created while filtered by a pet comes with that pet selected; others can be added.
 - **Record**: pets in care, arrangement (at home, stay elsewhere, or with us), sitter's name and contact, dates, **specific instructions** and **observations during the care**.
 - The detail screen has a button to copy the instructions and send them to the sitter.
 
@@ -245,6 +252,7 @@ Each phase adds its texts in both languages. At the end of each phase: export a 
 - One insurance policy per pet.
 - 5 default pets with fixed ids created on the first run; afterwards pets can be added, edited (species and palette included), archived or deleted. Deleting is a soft delete that cascades to the pet's records, also on import. Species: cat or dog.
 - Exported files can be imported in any later version.
+- Navigation: a raised pet button in the middle of the bottom bar switches pets keeping the section and filters reminders and sittings; Home becomes "Overview".
 - MIT licence (`LICENSE`).
 
 ## 10. Deploying to GitHub Pages

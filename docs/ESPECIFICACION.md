@@ -15,7 +15,7 @@ Aplicación web para el móvil que sirve de cartilla digital de los animales de 
 
 | v1 · web (PWA) | v2 · web (PWA) | v3 · APK |
 |---|---|---|
-| Inicio, fichas y peso | Costes y seguro | Empaquetado con Capacitor |
+| Vista general, fichas y peso | Costes y seguro | Empaquetado con Capacitor |
 | Recordatorios (lista, calendario y completar) | Analíticas (gráfico, tabla, importación con prompt, catálogo) | Notificaciones locales |
 | Historial médico (resumen corto y extendido) | Cambios y sugerencias que surjan del uso de la v1 | |
 | Dieta (variantes y calendario) | | |
@@ -46,7 +46,13 @@ El esquema ya incluye las tablas de costes y analíticas, para no tener que migr
 
 ## 4. Navegación y diseño
 
-- **Barra inferior**: Inicio · Recordatorios · Cuidados · Ajustes. A cada animal se entra desde «Mis animales» en Inicio, y todas sus pantallas marcan Inicio como pestaña activa.
+- **Barra inferior**: Vista general · Recordatorios · **botón de animal** · Cuidados · Ajustes. El botón central va elevado y muestra siempre el animal en contexto, o ninguno (una huella, «Animales»). Al tocarlo se abre un selector sencillo: los animales activos y, si hay filtro, «Quitar filtro»; nada más. Lo que hace elegir un animal depende de la pantalla:
+  - **Vista general y Ajustes**: no se muestra ningún animal; se abre la ficha del elegido.
+  - **Pantallas de un animal** (ficha, peso y, más adelante, historial, dieta…): muestra ese animal y es la pestaña activa. Al elegir otro se sigue en la misma sección (peso → peso) y se sustituye la pantalla en vez de apilar historial, así que su enlace de volver sube a la pantalla padre.
+  - **Recordatorios y Cuidados**: filtra. Sin filtro dice «Filtrar»; con filtro, la pantalla toma los colores del animal y muestra «Solo <animal> ×». El filtro se quita con esa ×, con «Quitar filtro» o eligiendo otra vez el mismo animal. No hay opción «Todos»: sin animal elegido se ve todo.
+  - **Formularios y flujos** (editar ficha, nuevo animal, pesos, importar): el botón se desactiva para no perder cambios sin guardar.
+  - **El animal te acompaña**: al visitar un animal queda en contexto; al ir desde él a Recordatorios o Cuidados se llega ya filtrado. Vista general y Ajustes lo quitan. Solo dura la sesión (no se guarda ni se exporta).
+  - **Las acciones con un filtro puesto siempre dejan elegir los animales**: el detalle se abre con el animal filtrado marcado y los demás disponibles (ver §5.2 y §5.6).
 - **Tema por animal**: en las pantallas de un animal, el fondo es pastel, el color de acento es el suyo y la cabecera muestra su foto y su nombre. En las vistas globales, cada animal se identifica con su color y su foto en etiquetas y filas. El color nunca es la única pista: siempre va acompañado del nombre.
 
 | Paleta | Fondo claro | Acento claro | Fondo oscuro | Acento oscuro |
@@ -68,13 +74,13 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 
 ## 5. Módulos y reglas de negocio
 
-### 5.1 Inicio, fichas y peso
-- **Inicio**: avatares de los animales activos más una casilla «Añadir», acceso directo a «Registrar pesos», recordatorios próximos y vencidos, y seguimientos abiertos.
+### 5.1 Vista general, fichas y peso
+- **Vista general** (antes Inicio): los animales activos en lista (avatar, nombre, especie, edad y último peso) con un enlace «Añadir», acceso directo a «Registrar pesos», recordatorios próximos y vencidos, y seguimientos abiertos.
 - **Ficha**: especie y edad (calculada con la fecha de nacimiento: «6 años», «1 año y 3 meses», «8 meses»), peso actual con la variación desde el registro anterior y un minigráfico de los últimos 6 meses, los datos, y accesos a historial, recordatorios, seguimientos, dieta y, en la v2, analíticas y costes.
 - **Editar ficha**: nombre (obligatorio), especie (gato o perro), raza, sexo, esterilizado, fecha de nacimiento (no futura), chip, alergias, medicación crónica y paleta de color. Al guardar se vuelve a la pantalla anterior.
-- **Añadir un animal** (casilla «Añadir» de Inicio): el mismo formulario, con especie y sexo obligatorios y sin valor por defecto, y ya marcada la primera paleta que no use ningún animal activo. Se añade al final de la lista y se abre su ficha (al volver se llega a Inicio). La foto se añade después desde «Editar ficha».
+- **Añadir un animal** («Añadir» en Vista general): el mismo formulario, con especie y sexo obligatorios y sin valor por defecto, y ya marcada la primera paleta que no use ningún animal activo. Se añade al final de la lista y se abre su ficha (al volver se llega a Vista general). La foto se añade después desde «Editar ficha».
 - **Cambiar la especie** de un animal existente pide confirmación y enumera lo que afecta: sin foto se muestra la otra silueta; la raza probablemente ya no corresponda (una casilla la borra, desmarcada por defecto); los bultos y heridas ya marcados conservan la silueta en la que se marcaron (la comprobación de coherencia solo avisa); todo lo demás se conserva, con el recordatorio de revisar las vacunas; el cambio llega al otro móvil con la siguiente copia.
-- **Archivar** (en «Editar ficha», con confirmación): el animal desaparece de Inicio y de todas las listas, pero conserva todos sus datos. Los archivados aparecen en Ajustes, desde donde se abren y se recuperan; la ficha de un animal archivado muestra un aviso con «Recuperar». Pensado para un animal que ha fallecido o ya no vive en casa.
+- **Archivar** (en «Editar ficha», con confirmación): el animal desaparece de Vista general, del botón de animal y de todas las listas, pero conserva todos sus datos. Los archivados aparecen en Ajustes, desde donde se abren y se recuperan; la ficha de un animal archivado muestra un aviso con «Recuperar». Pensado para un animal que ha fallecido o ya no vive en casa.
 - **Eliminar** (en «Editar ficha», con una confirmación que indica cuántos registros de cada tipo se van con él): borra lógicamente el animal y, en cascada, todo lo que apunta a él (pesos, foto, recordatorios y sus realizaciones, historial, dieta, suplementos, seguimientos, marcas…); se quita de los cuidados compartidos con otros animales y un cuidado que se queda sin animales se borra. Se sincroniza como cualquier borrado y solo se deshace importando una copia anterior. La misma cascada se aplica al importar, de modo que un registro que el otro móvil añada a un animal eliminado aquí nunca queda huérfano.
 - **Foto** (en «Editar ficha»): «Cambiar foto» abre la galería o la cámara del móvil. La imagen se recorta en cuadrado, se reduce a 512 px y se guarda como WebP (o JPEG si el navegador no codifica WebP) con calidad 0,8, unos 30–80 KB. Hay una foto viva por animal: al cambiarla se actualiza el mismo registro y «Quitar foto» lo marca como borrado. Los cambios de foto se guardan al momento, aparte del formulario.
 - **Peso**: historial por animal con gráfico (6 meses / 1 año / todo; al tocar o con las flechas se ve cada valor y su fecha) y la lista de registros con la variación respecto al anterior, que hace de vista en tabla del gráfico. Los registros se pueden añadir, editar o borrar (borrado lógico). El **registro global** anota los pesos de varios animales en la misma fecha; los que se dejan vacíos se omiten.
@@ -85,9 +91,10 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 - **Campos**: nombre, tipo, animales, próxima fecha, repetición (o «solo una vez») y notas.
 - **Varios animales**: se crea un registro por animal, unidos por `groupId`, para que cada uno tenga su propio estado de «hecho».
 - **Tipos**: vacuna, antiparasitario, comida, coprológico, revisión, analítica y «Otro…». Con «Otro…» se escribe el nombre del tipo, que pasa a aparecer en los filtros.
-- **Filtros**: por animal y por tipo. Solo se muestran los tipos que ya existen.
+- **Filtros**: por animal (con el botón de animal de la barra inferior, §4) y por tipo. Solo se muestran los tipos que ya existen.
 - **Completar**: se pide la fecha real de realización y se guarda junto a la programada. **La siguiente fecha es la fecha real más el intervalo**, así que un retraso o adelanto de N días desplaza toda la serie N días (`completeReminder`). Un recordatorio sin repetición queda inactivo.
-- Al completar uno de grupo, se pueden elegir qué animales del grupo lo hicieron.
+- Al completar uno de grupo, se pueden elegir qué animales del grupo lo hicieron. Vienen todos marcados, salvo si la lista está filtrada por un animal: entonces solo viene marcado ese y los demás siguen pendientes si no se marcan.
+- Un recordatorio nuevo creado con la lista filtrada por un animal viene con ese animal marcado; se pueden añadir otros.
 - **Vistas**: lista (vencidos y próximos, con los que vencen en 7 días resaltados) y calendario mensual con puntos de color por animal.
 - **Exportar a Google Calendar** (.ics) desde el menú ⋯, sin protagonismo.
 - **Formulario**: el mismo para crear y editar. Al editar se añaden las realizaciones anteriores y el botón de eliminar.
@@ -136,7 +143,7 @@ El tipo se elige con un **desplegable**: Digestivo, Respiratorio, Otros, Bultos 
   - **Colores comunes** con leyenda en la lista y en la edición: rojo `#B42318` (abierta / en estudio), ámbar `#B45309` (en curación / en observación) y gris `#5A645F` (cerrada / extraído). Las marcas cerradas o extraídas se pueden ocultar.
 
 ### 5.6 Cuidado por terceros
-- Menú propio en la barra inferior, con filtro por animal y por modalidad, separado en próximos y pasados.
+- Menú propio en la barra inferior, con filtro por animal (botón de animal, §4) y por modalidad, separado en próximos y pasados. Un cuidado nuevo creado con filtro por un animal viene con ese animal marcado; se pueden añadir otros.
 - **Registro**: animales a cargo, modalidad (a domicilio, estancia fuera o con nosotros), nombre y contacto del cuidador, fechas, **indicaciones particulares** y **observaciones durante el cuidado**.
 - En el detalle hay un botón para copiar las indicaciones y mandárselas al cuidador.
 
@@ -243,6 +250,7 @@ Cada fase añade sus textos en los dos idiomas. Al terminar cada fase: exportar 
 - Una póliza por animal.
 - 5 animales de serie con ids fijos creados en el primer arranque; después se pueden añadir, editar (especie y paleta incluidas), archivar o eliminar. Eliminar es un borrado lógico que se propaga a los registros del animal, también al importar. Especies: gato o perro.
 - Los ficheros exportados se pueden importar en cualquier versión posterior.
+- Navegación: un botón de animal elevado en el centro de la barra inferior cambia de animal manteniendo la sección y filtra recordatorios y cuidados; Inicio pasa a ser «Vista general».
 - Licencia MIT (`LICENSE`).
 
 ## 10. Despliegue en GitHub Pages

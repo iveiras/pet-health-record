@@ -132,7 +132,7 @@ describe('routes and formatting', async () => {
     expect(parse('#/pet/abc/weight/new')).toEqual({ name: 'weightForm', id: 'abc', weightId: null });
     expect(parse('#/pet/abc/weight/w1')).toEqual({ name: 'weightForm', id: 'abc', weightId: 'w1' });
     expect(parse('#/weights')).toEqual({ name: 'weights' });
-    expect(tabOf(parse('#/pet/abc/weight/new'))).toBe('home');
+    expect(tabOf(parse('#/pet/abc/weight/new'))).toBe('pet'); // pet screens light the centre pet button
     expect(petOf(parse('#/pet/abc/edit'))).toBe('abc');
     expect(petOf(parse('#/weights'))).toBeUndefined();
   });

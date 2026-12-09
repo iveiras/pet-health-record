@@ -2,7 +2,7 @@
 
 A mobile-first, offline web app (PWA) to keep the health record of the pets you live with: medical history, reminders, diet, health tracking and pet sitting. It syncs between two phones without any server, by exporting and importing a single JSON file.
 
-> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, default pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry), plus customisable pets (add, change species or colour, archive, delete). Next: Phase 2 (reminders).
+> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, default pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry), plus customisable pets (add, change species or colour, archive, delete) and a pet button in the bottom bar to switch pets or filter by pet. Next: Phase 2 (reminders).
 
 ## Features (v1)
 
