@@ -59,10 +59,54 @@ export const href = {
   import: '#/settings/import',
 };
 
-const HOME_ROUTES = new Set<Route['name']>(['home', 'pet', 'petEdit', 'petWeight', 'weightForm', 'weights', 'petNew']);
+export type Tab = 'home' | 'reminders' | 'pet' | 'sittings' | 'settings';
 
-/** Bottom-bar tab that is active for a route (pet screens and weights belong to Home). */
-export const tabOf = (r: Route) => (r.name === 'import' ? 'settings' : HOME_ROUTES.has(r.name) ? 'home' : r.name);
+/** Bottom-bar tab that is active for a route: a pet's screens light up the centre pet button. */
+export function tabOf(r: Route): Tab {
+  switch (r.name) {
+    case 'pet':
+    case 'petEdit':
+    case 'petWeight':
+    case 'weightForm':
+      return 'pet';
+    case 'reminders':
+    case 'sittings':
+    case 'settings':
+      return r.name;
+    case 'import':
+      return 'settings';
+    default:
+      return 'home'; // home, the global weights form, new pet
+  }
+}
+
+/**
+ * What the centre pet button does on each screen:
+ * - switch: change pet and stay in the same section (a pet's own screens);
+ * - filter: show only one pet's items (reminders, sittings);
+ * - open: open the chosen pet's profile (overview, settings);
+ * - disabled: forms and flows, so unsaved changes are never lost.
+ */
+export type PickerMode = 'switch' | 'filter' | 'open' | 'disabled';
+
+export function pickerModeOf(r: Route): PickerMode {
+  switch (r.name) {
+    case 'pet':
+    case 'petWeight':
+      return 'switch';
+    case 'reminders':
+    case 'sittings':
+      return 'filter';
+    case 'home':
+    case 'settings':
+      return 'open';
+    default:
+      return 'disabled';
+  }
+}
+
+/** The same section of another pet (used when switching pets from the centre button). */
+export const sameSection = (r: Route, id: string) => (r.name === 'petWeight' ? href.petWeight(id) : href.pet(id));
 
 /** The pet a route belongs to (for its colour theme), if any. */
 export const petOf = (r: Route) => ('id' in r ? r.id : undefined);
@@ -89,6 +133,15 @@ export const go = (to: string) => {
 
 /** Navigates without leaving the current screen in the history (e.g. after deleting). */
 export const replaceTo = (to: string) => location.replace(to);
+
+/**
+ * Switches to another pet's screen in place: no history entry per pet visited, and the
+ * screen's own "back" goes up to the parent screen instead of to the previous pet.
+ */
+export const switchTo = (to: string) => {
+  inAppNavigations = -1; // the hashchange below brings it back to 0
+  location.replace(to);
+};
 
 /**
  * Leaves a form like the phone's back button would, so the history does not pile up

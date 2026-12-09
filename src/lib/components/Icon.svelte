@@ -1,5 +1,5 @@
 <script lang="ts">
-  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive';
+  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x';
   let { name, size = 24 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -36,6 +36,17 @@
     <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
   {:else if name === 'archive'}
     <rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+  {:else if name === 'grid'}
+    <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
+  {:else if name === 'paw'}
+    <g fill="currentColor" stroke="none">
+      <circle cx="6" cy="11" r="2" /><circle cx="9.5" cy="6.5" r="2" /><circle cx="14.5" cy="6.5" r="2" /><circle cx="18" cy="11" r="2" />
+      <path d="M12 11.5c-2.8 0-5.5 3.6-5.5 6 0 1.4 1.3 2 2.7 2 1.1 0 1.9-.6 2.8-.6s1.7.6 2.8.6c1.4 0 2.7-.6 2.7-2 0-2.4-2.7-6-5.5-6z" />
+    </g>
+  {:else if name === 'funnel'}
+    <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+  {:else if name === 'x'}
+    <path d="M6 6l12 12M18 6L6 18" />
   {:else if name === 'clock'}
     <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
   {/if}

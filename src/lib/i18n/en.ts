@@ -10,7 +10,7 @@ export const en: Record<MessageKey, string> = {
   'common.never': 'Never',
   'common.none': '—',
 
-  'nav.home': 'Home',
+  'nav.home': 'Overview',
   'nav.reminders': 'Reminders',
   'nav.sittings': 'Pet sitting',
   'nav.settings': 'Settings',
@@ -21,7 +21,7 @@ export const en: Record<MessageKey, string> = {
   'sex.male': 'Male',
   'sex.female': 'Female',
 
-  'home.title': 'Home',
+  'home.title': 'Overview',
   'home.myPets': 'My pets',
   'home.upcoming': 'Upcoming reminders and tracking',
   'home.upcomingSoon': 'Here you will see due reminders and open health tracking for all your pets.',
@@ -271,6 +271,13 @@ export const en: Record<MessageKey, string> = {
   'palette.slate': 'Slate',
   'species.catLower': 'cat',
   'species.dogLower': 'dog',
+
+  'nav.pets': 'Pets',
+  'nav.filter': 'Filter',
+  'picker.choose': 'Choose a pet',
+  'picker.filter': 'Filter by pet',
+  'picker.clear': 'Clear filter',
+  'filter.only': 'Only {name}',
 
   'update.available': 'A new version of the app is available.',
   'update.reload': 'Update',

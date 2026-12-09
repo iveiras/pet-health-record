@@ -1,0 +1,30 @@
+/**
+ * The pet "in context": the one whose screens you are on or, in reminders and sittings,
+ * the one they are filtered by. Shown on the centre button of the bottom bar.
+ * Per session only: it is never stored nor exported.
+ */
+import type { Route } from './router.svelte';
+
+const state = $state<{ petId: string | null }>({ petId: null });
+
+export const contextPet = () => state.petId;
+export const setContextPet = (id: string | null) => {
+  state.petId = id;
+};
+
+/** Visiting a pet sets the context; the overview and settings clear it; other screens keep it. */
+export function followRoute(r: Route) {
+  switch (r.name) {
+    case 'pet':
+    case 'petEdit':
+    case 'petWeight':
+    case 'weightForm':
+      state.petId = r.id;
+      break;
+    case 'home':
+    case 'settings':
+    case 'import':
+      state.petId = null;
+      break;
+  }
+}

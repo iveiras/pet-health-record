@@ -1,15 +1,30 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
-  import { metaQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
-  import { backupWarningDays, formatLongDate } from '../lib/format';
+  import { latestWeightsQuery, metaQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
+  import { backupWarningDays, formatAge, formatKg, formatLongDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
+  import { ageOn, type Pet } from '../lib/schema';
 
   const pets = petsQuery();
   const photos = photosQuery();
+  const latest = latestWeightsQuery();
   const meta = metaQuery();
   const warnDays = $derived($meta ? backupWarningDays($meta.lastExport, $meta.firstRun) : null);
+
+  /** "Perro · 6 años · 24,6 kg": what is known of each pet at a glance. */
+  function line(p: Pet) {
+    const age = ageOn(p.birthDate);
+    const last = $latest?.get(p.id);
+    return [
+      t(p.species === 'cat' ? 'species.cat' : 'species.dog'),
+      age ? formatAge(age, t) : null,
+      last ? t('weight.kgValue', { kg: formatKg(last.kg, locale()) }) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
 </script>
 
 <main class="page">
@@ -23,23 +38,26 @@
     </div>
   {/if}
 
-  <h2 class="section">{t('home.myPets')}</h2>
-  <ul class="pets">
-    {#each $pets ?? [] as pet (pet.id)}
-      <li>
-        <a href={href.pet(pet.id)}>
-          <PetAvatar {pet} photo={photoSrc($photos?.get(pet.id))} size={60} />
-          <span>{pet.name}</span>
-        </a>
-      </li>
-    {/each}
-    <li>
-      <a href={href.petNew} aria-label={t('pet.addLabel')}>
-        <span class="add" aria-hidden="true"><Icon name="plus" size={26} /></span>
-        <span class="add-label">{t('pet.add')}</span>
-      </a>
-    </li>
-  </ul>
+  <div class="section-row">
+    <h2 class="section">{t('home.myPets')}</h2>
+    <a class="add" href={href.petNew} aria-label={t('pet.addLabel')}><Icon name="plus" size={18} />{t('pet.add')}</a>
+  </div>
+  {#if $pets?.length}
+    <ul class="list pets">
+      {#each $pets as pet (pet.id)}
+        <li>
+          <a href={href.pet(pet.id)}>
+            <PetAvatar {pet} photo={photoSrc($photos?.get(pet.id))} size={44} />
+            <span class="who">
+              <span class="name">{pet.name}</span>
+              <span class="sub">{line(pet)}</span>
+            </span>
+            <span class="chev"><Icon name="chevron" size={18} /></span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 
   <a class="btn quick" href={href.weights}>{t('home.recordWeights')}</a>
 
@@ -51,45 +69,57 @@
 </main>
 
 <style>
+  .section-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .add {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 14px;
+    text-decoration: none;
+  }
   .pets {
-    list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
+    list-style: none;
+  }
+  .pets li + li {
+    border-top: 1px solid var(--border);
   }
   .pets a {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 6px;
+    gap: 12px;
+    min-height: 64px;
+    padding: 0 14px;
+    color: var(--ink);
     text-decoration: none;
-    font-size: 12px;
-    font-weight: 600;
-    text-align: center;
-    padding: 6px 0;
-    border-radius: 12px;
-    min-height: 44px;
   }
-  .pets span {
-    max-width: 100%;
+  .who {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .name {
+    font-weight: 700;
+  }
+  .sub {
+    font-size: 13px;
+    color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .add {
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    border: 2px dashed var(--muted);
+  .chev {
     color: var(--muted);
     display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .add-label {
-    color: var(--muted);
   }
   .quick {
     margin-top: 12px;
