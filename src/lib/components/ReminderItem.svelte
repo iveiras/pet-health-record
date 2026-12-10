@@ -6,13 +6,7 @@
   import { href } from '../router.svelte';
   import { dueInfo, type Pet, type ReminderCard } from '../schema';
 
-  let {
-    card,
-    pets,
-    selectable = false,
-    selected = false,
-    onselect,
-  }: { card: ReminderCard; pets: Map<string, Pet>; selectable?: boolean; selected?: boolean; onselect?: () => void } = $props();
+  let { card, pets }: { card: ReminderCard; pets: Map<string, Pet> } = $props();
 
   const due = $derived(dueInfo(card.nextDate));
   const overdue = $derived(due.bucket === 'overdue');
@@ -21,9 +15,6 @@
 
 <article class="card reminder" class:overdue>
   <div class="top">
-    {#if selectable}
-      <input type="checkbox" checked={selected} onchange={onselect} aria-label={t('rem.select', { name: card.name })} />
-    {/if}
     <div class="what">
       <h3>{card.name}</h3>
       <div class="sub">{typeLabel(card, t)} · {repeatText(card.repeat, t)}</div>
@@ -39,12 +30,10 @@
       <div class="due">{dueText(due.days, t)}</div>
     </div>
   </div>
-  {#if !selectable}
-    <div class="actions">
-      <a class="btn primary small" href={href.reminderDone(first)}>{t('rem.markDone')}</a>
-      <a class="btn small" href={href.reminderEdit(first)}>{t('common.edit')}</a>
-    </div>
-  {/if}
+  <div class="actions">
+    <a class="btn primary small" href={href.reminderDone(first)}>{t('rem.markDone')}</a>
+    <a class="btn small" href={href.reminderEdit(first)}>{t('common.edit')}</a>
+  </div>
 </article>
 
 <style>
@@ -59,13 +48,6 @@
     display: flex;
     gap: 10px;
     align-items: flex-start;
-  }
-  input[type='checkbox'] {
-    width: 22px;
-    height: 22px;
-    margin: 2px 0 0;
-    flex: none;
-    accent-color: var(--accent);
   }
   .what {
     flex: 1;

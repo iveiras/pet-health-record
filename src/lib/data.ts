@@ -6,6 +6,7 @@ import Dexie, { liveQuery } from 'dexie';
 import type { ProcessedPhoto } from './image';
 import {
   completeCard,
+  skipCard,
   planReminderSave,
   undoCompletion,
   cascadeDeletes,
@@ -19,6 +20,7 @@ import {
   SCHEMAS,
   seedPets,
   sortedWeights,
+  today,
   touch,
   WeightEntry as WeightSchema,
   type Completion,
@@ -288,7 +290,18 @@ export async function completeReminders(card: ReminderCard, petIds: string[], da
   return done;
 }
 
-/** Undoes completions: each reminder goes back to the date it had before. */
+/** Skips the next repetition of the chosen pets; the series keeps its rhythm. */
+export async function skipReminders(card: ReminderCard, petIds: string[], note: string) {
+  [card, petIds] = plain([card, petIds]);
+  const skipped = skipCard(card, petIds, today(), note);
+  await db.transaction('rw', db.reminders, db.completions, async () => {
+    await db.completions.bulkAdd(skipped.completions);
+    await db.reminders.bulkPut(skipped.reminders);
+  });
+  return skipped;
+}
+
+/** Undoes completions (or skips): each reminder goes back to the date it had before. */
 export async function undoCompletions(ids: string[]) {
   await db.transaction('rw', db.reminders, db.completions, async () => {
     const at = now();

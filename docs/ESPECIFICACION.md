@@ -97,10 +97,11 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 - **Filtros**: por animal (con el botón de animal de la barra inferior, §4) y por tipo, con botones solo para los tipos en uso.
 - **Lista**: secciones Vencidos, Esta semana (vencen en 7 días o menos) y Más adelante, por fecha. Cada tarjeta tiene «Marcar como hecho» y «Editar».
 - **Marcar como hecho** (pantalla propia): los animales a los que se aplica, la fecha real (no posterior a hoy), una nota opcional y lo que supone: retraso o adelanto y la próxima fecha («Próxima: 10 dic 2027, en lugar del 2 dic 2027»). Se guarda junto a la fecha programada. **La siguiente fecha es la fecha real más el intervalo**, así que un retraso o adelanto de N días desplaza toda la serie N días (`completeReminder`). Un recordatorio sin repetición queda inactivo y sale de la lista. Vienen marcados todos los animales de la tarjeta, salvo si la lista está filtrada por un animal: entonces solo viene marcado ese y los demás siguen pendientes si no se marcan.
-- **Realizaciones anteriores**: se ven en el formulario de edición, una línea por día con sus animales y cómo fue (a tiempo, N días tarde o antes). La última de cada animal se puede **deshacer**: se borra y el recordatorio vuelve a su fecha anterior.
+- **Saltar esta vez** (solo recordatorios que se repiten, en la misma pantalla): una repetición que no se va a hacer (p. ej. el collar antiparasitario de invierno) se salta para los animales elegidos. No se pide fecha; **la serie mantiene su ritmo**: la siguiente es la fecha programada más el intervalo («Se salta la del 1 dic. Próxima: 1 abr 2027»). Se guarda como una realización con `skipped`. Los saltos se deciden cuando llega la repetición, no se planifican por adelantado, porque un retraso posterior movería la fecha marcada.
+- **Realizaciones anteriores**: se ven en el formulario de edición, una línea por día con sus animales y cómo fue (a tiempo, N días tarde o antes, o saltada, con la fecha programada). La última de cada animal se puede **deshacer**: se borra y el recordatorio vuelve a su fecha anterior. Los saltos no cuentan como «última vez» en el historial extendido.
 - **Eliminar** (en el formulario de edición, con confirmación): borra los recordatorios de los animales de la tarjeta y sus realizaciones.
 - **Calendario**: cuadrícula mensual (empieza en lunes) con un punto del color de cada animal en cada fecha, incluidas las **repeticiones previstas**; al tocar un día se listan sus recordatorios. Con las flechas se cambia de mes y «Hoy» vuelve al actual.
-- **Exportar a un calendario** (.ics) desde el menú ⋯, sin protagonismo: se eligen los recordatorios (vienen marcados todos los visibles) y se comparte o descarga un archivo .ics con un evento de día completo por tarjeta en su próxima fecha y su repetición como `RRULE`. Google Calendar lo importa desde la web (Configuración › Importar y exportar).
+- **Añadir a Google Calendar** (formulario de edición, una serie cada vez): un enlace de «añadir evento» de Google Calendar (`calendar/render?action=TEMPLATE`) que en Android abre el editor de la app Google Calendar ya relleno: título con los animales, evento de día completo en la próxima fecha, tipo, repetición y notas en la descripción, y la repetición como `recur=RRULE:…`. Una app web no puede abrir directamente el editor de calendario del móvil (Chrome solo abre apps que aceptan enlaces desde el navegador). El evento es una copia: los retrasos o saltos posteriores en la app no le llegan (un salto allí es «eliminar solo este evento»). Se sustituirá por acceso nativo al calendario en la APK (v3).
 - **Formulario**: el mismo para crear y editar. Uno nuevo viene con el animal del filtro marcado si lo hay; se pueden añadir otros.
 - **Vista general**: «Próximos 7 días» lista los recordatorios vencidos y los que vencen en 7 días, cada uno con un botón para marcarlo como hecho, y un enlace a todos los recordatorios. La ficha del animal tiene una tarjeta Recordatorios con sus vencidos o su próxima fecha, que abre Recordatorios filtrado por ese animal.
 
@@ -165,7 +166,7 @@ El tipo se elige con un **desplegable**: Digestivo, Respiratorio, Otros, Bultos 
 ### 5.8 Idioma
 - **Ajustes › Idioma**: español (por defecto) o inglés. El cambio se aplica al momento, sin recargar.
 - **Por móvil**: la preferencia se guarda en `meta.language` (`readLanguage` / `saveLanguage`). No se exporta ni se fusiona, así que cada persona puede usar su idioma.
-- **Qué se traduce**: todos los textos de la interfaz, las etiquetas de los valores fijos (tipos, estados, subtipos, cambios de dieta…), los resúmenes para el veterinario y el fichero .ics. Las etiquetas cortas de los cambios de dieta también: Otra/Other, −, 3×, FD/ED.
+- **Qué se traduce**: todos los textos de la interfaz, las etiquetas de los valores fijos (tipos, estados, subtipos, cambios de dieta…), los resúmenes para el veterinario y el texto que se envía a Google Calendar. Las etiquetas cortas de los cambios de dieta también: Otra/Other, −, 3×, FD/ED.
 - **Qué no se traduce**: lo que escribe el usuario (nombres, notas, tipos personalizados). Los animales de serie se crean con nombres en español y se renombran en la ficha.
 - **Datos independientes del idioma**: la base de datos y los ficheros exportados guardan códigos (`vaccine`, `healing`…), nunca textos traducidos. Un fichero exportado en un idioma se importa igual en el otro.
 - **Formatos**: fechas, números e importes con `Intl` según el idioma (`es-ES` o `en-GB`; los importes siempre en euros).
@@ -197,7 +198,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 |---|---|
 | `pets` | Ficha, especie, paleta (`theme`), orden, `archived` y tomas al día |
 | `weights` | Registros de peso |
-| `reminders`, `completions` | Recordatorios y cada vez que se completan (fecha real y programada) |
+| `reminders`, `completions` | Recordatorios y cada vez que se completan (fecha real y programada; `skipped` si es una repetición saltada) |
 | `history` | Hitos médicos y tratamientos con periodo |
 | `dietVariants`, `variantFoods` | Variantes de dieta y su mezcla |
 | `dietSegments` | Qué se comió o se comerá, por tramos |
@@ -218,7 +219,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 |---|---|---|
 | 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y apariencia (sistema/claro/oscuro) con sus selectores en Ajustes, siembra de los animales de serie, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma y de modo claro/oscuro al momento |
 | 1 | Ficha (editar datos y foto), peso (individual y global) | Los 5 animales con sus datos, foto y pesos, con gráfico; la foto llega al otro móvil al importar |
-| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics. Deslizar el botón de animal para cambiar de animal (§4) | Completar con retraso desplaza la serie |
+| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, saltar una repetición, calendario, añadir a Google Calendar. Deslizar el botón de animal para cambiar de animal (§4) | Completar con retraso desplaza la serie |
 | 3 | Historial: entradas, tratamientos en curso, resúmenes corto y extendido | El resumen extendido muestra descripciones y últimas fechas |
 | 4 | Dieta: variantes, calendario, hoja de cambio, suplementos con pautas, coste total | Una excepción de N tomas vuelve sola a la variante anterior, y el coste total suma comida y suplementos |
 | 5 | Seguimientos: eventos y marcas en el cuerpo con siluetas, zoom y arrastre | Las marcas se ven en las 4 vistas con su color de estado |

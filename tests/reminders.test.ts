@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildIcs } from '../src/lib/ics';
+import * as S0 from '../src/lib/schema';
+import { googleCalendarUrl } from '../src/lib/gcal';
 import {
   completeCard,
   completionHistory,
@@ -11,6 +12,8 @@ import {
   Reminder,
   reminderCards,
   reminderTypeKey,
+  skipCard,
+  lastDatesByType,
   undoCompletion,
   type Completion,
   type ReminderDef,
@@ -154,26 +157,42 @@ describe('dates', () => {
   });
 });
 
-describe('calendar export', () => {
-  it('writes all-day events with repeats, escaped text and folded lines', () => {
-    const ics = buildIcs(
-      [
-        { uid: 'g1|2026-12-01', date: '2026-12-01', summary: 'Vacuna anual · Perro 1, Perro 2', description: 'Lote; clínica\nsegunda línea', repeat: { every: 1, unit: 'years' } },
-        { uid: 'g2|2026-12-31', date: '2026-12-31', summary: 'Pipeta '.repeat(20).trim(), description: '', repeat: null },
-      ],
-      new Date('2026-12-10T22:00:00Z'),
-    );
-    const lines = ics.split('\r\n');
-    expect(lines[0]).toBe('BEGIN:VCALENDAR');
-    expect(ics).toContain('DTSTART;VALUE=DATE:20261201\r\nDTEND;VALUE=DATE:20261202');
-    expect(ics).toContain('DTEND;VALUE=DATE:20270101'); // the next day across the year end
-    expect(ics).toContain('SUMMARY:Vacuna anual · Perro 1\\, Perro 2');
-    expect(ics).toContain('DESCRIPTION:Lote\\; clínica\\nsegunda línea');
-    expect(ics).toContain('RRULE:FREQ=YEARLY;INTERVAL=1');
-    expect(ics).toContain('DTSTAMP:20261210T220000Z');
-    expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(2);
-    for (const l of lines) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(75);
-    expect(ics.endsWith('END:VCALENDAR\r\n')).toBe(true);
+describe('skipping a repetition', () => {
+  it('keeps the rhythm of the series, is listed as skipped, can be undone and does not count as done', () => {
+    let rs = planReminderSave(def({ name: 'Collar', type: 'antiparasitic', nextDate: '2026-12-01', repeat: { every: 4, unit: 'months' } }), [P1, P2], null, []);
+    const s = skipCard(cardsOf(rs)[0], [P1, P2], '2026-12-10', 'hace frío');
+    expect(s.nextDate).toBe('2027-04-01'); // scheduled + 4 months, not the 10th + 4 months
+    expect(s.completions.every((c) => c.skipped && c.scheduledDate === '2026-12-01' && c.note === 'hace frío')).toBe(true);
+    rs = rs.map((r) => s.reminders.find((u) => u.id === r.id) ?? r);
+    expect(cardsOf(rs).map((c) => [c.nextDate, c.petIds])).toEqual([['2027-04-01', [P1, P2]]]);
+    const h = completionHistory(rs, s.completions);
+    expect(h).toHaveLength(1);
+    expect(h[0]).toMatchObject({ skipped: true, scheduledDate: '2026-12-01', undoable: true });
+    expect(lastDatesByType(rs, s.completions, P1).size).toBe(0);
+    const u = undoCompletion(s.completions[0], rs.find((r) => r.id === s.completions[0].reminderId)!);
+    expect(u.reminder.nextDate).toBe('2026-12-01');
+  });
+
+  it('is not possible for one-off reminders', () => {
+    const rs = planReminderSave(def({ repeat: null }), [P1], null, []);
+    expect(() => skipCard(cardsOf(rs)[0], [P1])).toThrow();
+  });
+
+  it('reads completions from before this field as not skipped', () => {
+    const old = { ...newRecord(), reminderId: crypto.randomUUID(), date: '2026-01-01', scheduledDate: '2026-01-01', note: '' };
+    expect(S0.Completion.parse(old).skipped).toBe(false);
+  });
+});
+
+describe('Google Calendar link', () => {
+  it('opens the event editor with an all-day event, details and the repeat rule', () => {
+    const url = new URL(googleCalendarUrl({ title: 'Collar · Perro 1 y Perro 2', date: '2026-12-31', details: 'Antiparasitario · cada 4 meses', repeat: { every: 4, unit: 'months' } }));
+    expect(url.origin + url.pathname).toBe('https://calendar.google.com/calendar/render');
+    expect(url.searchParams.get('action')).toBe('TEMPLATE');
+    expect(url.searchParams.get('text')).toBe('Collar · Perro 1 y Perro 2');
+    expect(url.searchParams.get('dates')).toBe('20261231/20270101');
+    expect(url.searchParams.get('recur')).toBe('RRULE:FREQ=MONTHLY;INTERVAL=4');
+    expect(new URL(googleCalendarUrl({ title: 'x', date: '2026-12-01', details: '', repeat: null })).searchParams.has('recur')).toBe(false);
   });
 });
 

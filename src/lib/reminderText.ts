@@ -29,8 +29,8 @@ export function delayText(days: number, t: Translate) {
   return days === -1 ? t('remForm.early1') : t('remForm.early', { n: -days });
 }
 
-/** "Perro 1 y Perro 2", "Gato 1, Gato 2 y Gato 3" in the current language. */
+/** "Perro 1 y Perro 2", "Gato 1, Gato 2 y Gato 3" in the current language, in the pets' order (that of the map). */
 export function petNames(petIds: string[], pets: Map<string, Pet>, locale: string) {
-  const names = petIds.map((id) => pets.get(id)?.name).filter((n): n is string => !!n);
+  const names = [...pets.values()].filter((p) => petIds.includes(p.id)).map((p) => p.name);
   return new Intl.ListFormat(locale, { type: 'conjunction' }).format(names);
 }

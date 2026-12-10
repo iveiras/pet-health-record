@@ -80,7 +80,7 @@ describe('deleting', () => {
     await setPhoto(dog.id, { mime: 'image/webp', data: 'AAAA', size: 512 });
     const reminder = { ...S.newRecord(), petId: dog.id, groupId: null, type: 'vaccine' as const, customType: '', name: 'Rabies', notes: '', nextDate: '2027-01-01', repeat: null, active: true };
     await db.reminders.add(reminder);
-    await db.completions.add({ ...S.newRecord(), reminderId: reminder.id, date: '2026-01-01', scheduledDate: '2026-01-01', note: '' });
+    await db.completions.add({ ...S.newRecord(), reminderId: reminder.id, date: '2026-01-01', scheduledDate: '2026-01-01', note: '', skipped: false });
     const base = { ...S.newRecord(), mode: 'at_home' as const, sitterName: 'Ana', sitterContact: '', startDate: '2026-12-20', endDate: '2026-12-27', instructions: '', observations: '' };
     await db.sittings.bulkAdd([{ ...base, petIds: [dog.id, cat.id] }, { ...base, id: crypto.randomUUID(), petIds: [dog.id] }]);
   }

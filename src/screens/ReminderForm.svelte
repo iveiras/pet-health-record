@@ -7,7 +7,8 @@
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { contextPet } from '../lib/petContext.svelte';
-  import { delayText, petNames } from '../lib/reminderText';
+  import { googleCalendarUrl } from '../lib/gcal';
+  import { delayText, petNames, repeatText, typeLabel } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
   import {
     completionHistory,
@@ -128,6 +129,17 @@
     back(href.reminders);
   }
   const fmt = (d: string) => formatDate(d, locale());
+  // Google Calendar copy of the saved series (one at a time), on its next date.
+  const gcal = $derived(
+    card
+      ? googleCalendarUrl({
+          title: `${card.name} · ${petNames(card.petIds, petMap, locale())}`,
+          date: card.nextDate,
+          details: [`${typeLabel(card, t)} · ${repeatText(card.repeat, t)}`, card.notes].filter(Boolean).join('\n'),
+          repeat: card.repeat,
+        })
+      : null,
+  );
 </script>
 
 <main class="page">
@@ -220,17 +232,26 @@
     </form>
 
     {#if card}
+      {#if gcal}
+        <a class="btn gcal" href={gcal} target="_blank" rel="noopener"><Icon name="calendar" size={20} />{t('remForm.gcal')}</a>
+        <p class="note">{t('remForm.gcalNote')}</p>
+      {/if}
+
       {#if history.length}
         <h2 class="section">{t('remForm.history')}</h2>
         <ul class="list history">
-          {#each history as h (h.date + h.scheduledDate)}
+          {#each history as h (h.date + h.scheduledDate + h.skipped)}
             <li class="row">
               <span>
-                <span class="label">{fmt(h.date)}</span>
+                <span class="label">{fmt(h.skipped ? h.scheduledDate : h.date)}</span>
                 <span class="sub">{petNames(h.petIds, petMap, locale())}</span>
               </span>
               <span class="right">
-                <span class="delay" class:late={h.delayDays > 0}>{delayText(h.delayDays, t)}</span>
+                {#if h.skipped}
+                  <span class="delay skipped">{t('remForm.skipped')}</span>
+                {:else}
+                  <span class="delay" class:late={h.delayDays > 0}>{delayText(h.delayDays, t)}</span>
+                {/if}
                 {#if h.undoable}
                   <button type="button" class="link" onclick={() => ((undoing = h), (undoOpen = true))}>{t('remForm.undo')}</button>
                 {/if}
@@ -244,7 +265,7 @@
 
       <ConfirmDialog
         bind:open={undoOpen}
-        title={undoing ? t('remForm.undoTitle', { date: fmt(undoing.date) }) : ''}
+        title={undoing ? (undoing.skipped ? t('remForm.undoSkipTitle', { date: fmt(undoing.scheduledDate) }) : t('remForm.undoTitle', { date: fmt(undoing.date) })) : ''}
         confirmLabel={t('remForm.undo')}
         {busy}
         onconfirm={confirmUndo}
@@ -320,6 +341,12 @@
   }
   .delay.late {
     color: var(--danger);
+  }
+  .delay.skipped {
+    color: var(--muted);
+  }
+  .gcal {
+    margin-top: 20px;
   }
   .link {
     min-height: 32px;

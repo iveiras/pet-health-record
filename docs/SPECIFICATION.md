@@ -99,10 +99,11 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 - **Filters**: by pet (with the centre pet button of the bottom bar, §4) and by type, with chips for the types in use only.
 - **List**: sections Overdue, This week (due within 7 days) and Later, ordered by date. Each card has "Mark as done" and "Edit".
 - **Mark as done** (own screen): the pets to apply it to, the actual date (not after today), an optional note, and what it means: delay or advance and the next date ("Next: 10 Dec 2027, instead of 2 Dec 2027"). It is stored together with the scheduled date. **The next date is the actual date plus the interval**, so being N days late (or early) shifts the whole series by N days (`completeReminder`). A non-repeating reminder becomes inactive and leaves the list. All pets of the card come ticked, except when the list is filtered by a pet: then only that pet is ticked and the rest stay pending unless ticked.
-- **Past completions** are listed in the edit form, one line per day with its pets and how it went (on time, N days late or early). The latest one of each pet can be **undone**: it is deleted and the reminder goes back to its previous date.
+- **Skip this time** (repeating reminders only, same screen): a repetition that will not be done (e.g. the winter antiparasitic collar) is skipped for the chosen pets. No date is asked; **the series keeps its rhythm**: the next date is the scheduled date plus the interval ("The one on 1 Dec is skipped. Next: 1 Apr 2027"). It is stored as a completion with `skipped`. Skips are decided when the repetition comes due, not planned ahead, because later delays would move a pre-marked date.
+- **Past completions** are listed in the edit form, one line per day with its pets and how it went (on time, N days late or early, or skipped, shown with the scheduled date). The latest one of each pet can be **undone**: it is deleted and the reminder goes back to its previous date. Skips do not count as "last done" in the extended history.
 - **Delete** (in the edit form, with confirmation): deletes the card's pets' reminders and their completions.
 - **Calendar**: monthly grid (Monday first) with a dot in each pet's colour on every date, including the **expected repeats**; tapping a day lists its reminders. Arrows change month and "Today" goes back.
-- **Export to a calendar** (.ics) from the ⋯ menu, kept low-key: the user picks the reminders (all shown ones come selected) and an .ics file is shared or downloaded, with an all-day event per card on its next date and its repeat as `RRULE`. Google Calendar imports it from the web (Settings › Import & export).
+- **Add to Google Calendar** (edit form, one series at a time): a Google Calendar "add event" link (`calendar/render?action=TEMPLATE`) that on Android opens the Google Calendar app's editor filled in: title with the pets, all-day event on the next date, type, repeat and notes in the description, and the repeat as `recur=RRULE:…`. A web app cannot open the phone's calendar editor directly (Chrome only launches apps that accept links from the browser). The event is a copy: later delays or skips in the app do not reach it (a skip there is "delete this event only"). It will be replaced by native calendar access in the APK (v3).
 - **Form**: the same form creates and edits. A new reminder starts with the filtered pet ticked when there is a filter; other pets can be added.
 - **Overview**: "Next 7 days" lists the overdue reminders and those due within 7 days, each with a button to mark it as done, and a link to all reminders. The pet profile has a Reminders tile with its overdue count or next date, which opens Reminders filtered by that pet.
 
@@ -167,7 +168,7 @@ The type is chosen from a **drop-down**: Digestive, Respiratory, Other, Lumps an
 ### 5.8 Language
 - **Settings › Language**: Spanish (default) or English. The change applies immediately, without reloading.
 - **Per phone**: the preference is stored in `meta.language` (`readLanguage` / `saveLanguage`). It is neither exported nor merged, so each person can use their own language.
-- **Translated**: all interface text, labels for fixed values (types, statuses, subtypes, diet changes…), vet summaries and the .ics file. The short diet-change tags too: Otra/Other, −, 3×, FD/ED.
+- **Translated**: all interface text, labels for fixed values (types, statuses, subtypes, diet changes…), vet summaries and the text sent to Google Calendar. The short diet-change tags too: Otra/Other, −, 3×, FD/ED.
 - **Not translated**: anything the user types (names, notes, custom types). The default pets are created with Spanish names and can be renamed in the profile.
 - **Language-independent data**: the database and exported files store codes (`vaccine`, `healing`…), never translated text. A file exported in one language imports identically in the other.
 - **Formats**: dates, numbers and amounts use `Intl` with the current language (`es-ES` or `en-GB`; amounts always in euros).
@@ -199,7 +200,7 @@ The full definition is in `schema.ts`. Table overview:
 |---|---|
 | `pets` | Profile, species, palette (`theme`), order, `archived` and meals per day |
 | `weights` | Weight records |
-| `reminders`, `completions` | Reminders and each completion (actual and scheduled date) |
+| `reminders`, `completions` | Reminders and each completion (actual and scheduled date; `skipped` for a skipped repetition) |
 | `history` | Medical milestones and treatments with a period |
 | `dietVariants`, `variantFoods` | Diet variants and their food mix |
 | `dietSegments` | What was or will be eaten, as segments |
@@ -220,7 +221,7 @@ The full definition is in `schema.ts`. Table overview:
 |---|---|---|
 | 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) and appearance (system/light/dark) with their selectors in Settings, seeding of the default pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language and light/dark mode instantly |
 | 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
-| 2 | Reminders: form, list, filters, mark as done with shifting, calendar, .ics. Swipe the centre pet button to change pet (§4) | Completing late shifts the series |
+| 2 | Reminders: form, list, filters, mark as done with shifting, skip a repetition, calendar, add to Google Calendar. Swipe the centre pet button to change pet (§4) | Completing late shifts the series |
 | 3 | History: entries, ongoing treatments, short and extended summaries | The extended summary shows descriptions and latest dates |
 | 4 | Diet: variants, calendar, change sheet, supplements with dosages, total cost | An N-meal exception reverts to the previous variant on its own, and the total cost adds food and supplements |
 | 5 | Health tracking: events and body marks with silhouettes, zoom and drag | Marks show on the 4 views with their status colour |

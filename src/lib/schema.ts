@@ -84,7 +84,16 @@ export const Reminder = z
   .strict();
 
 export const Completion = z
-  .object({ ...base, reminderId: uuid, date, scheduledDate: date, note: text })
+  .object({
+    ...base,
+    reminderId: uuid,
+    date, // day it was done (or the skip was decided)
+    scheduledDate: date,
+    note: text,
+    // A skipped repetition: nothing was done and the series keeps its rhythm. Added in phase 2;
+    // older records have no field and read as false.
+    skipped: z.boolean().default(false),
+  })
   .strict();
 
 /* ───────────────────────── Medical history ─────────────────────────
@@ -520,7 +529,7 @@ export function addInterval(d: string, every: number, unit: 'days' | 'weeks' | '
 /* ───────────────────────── Rules: reminders ───────────────────────── */
 /** Completes a reminder: returns the completion and the updated reminder. */
 export function completeReminder(r: Reminder, actualDate: string, note = '') {
-  const completion: Completion = { ...newRecord(), reminderId: r.id, date: actualDate, scheduledDate: r.nextDate, note };
+  const completion: Completion = { ...newRecord(), reminderId: r.id, date: actualDate, scheduledDate: r.nextDate, note, skipped: false };
   const updated: Reminder = r.repeat
     ? touch({ ...r, nextDate: addInterval(actualDate, r.repeat.every, r.repeat.unit) })
     : touch({ ...r, active: false });
@@ -532,7 +541,7 @@ export function lastDatesByType(reminders: Reminder[], completions: Completion[]
   const byId = new Map(reminders.filter((r) => !r.deletedAt && r.petId === petId).map((r) => [r.id, r]));
   const res = new Map<string, string>(); // key: type (or custom type)
   for (const c of completions) {
-    const r = !c.deletedAt && byId.get(c.reminderId);
+    const r = !c.deletedAt && !c.skipped && byId.get(c.reminderId);
     if (!r) continue;
     const k = r.type === 'other' ? r.customType || 'other' : r.type;
     if (!res.has(k) || res.get(k)! < c.date) res.set(k, c.date);
@@ -633,9 +642,24 @@ export function completeCard(card: ReminderCard, petIds: string[], actualDate: s
   };
 }
 
-export type CompletionEntry = { date: string; scheduledDate: string; petIds: string[]; completionIds: string[]; delayDays: number; undoable: boolean };
+/**
+ * Skips the next repetition of the chosen pets: nothing is done, and the series keeps its rhythm
+ * (next date = scheduled date + interval, whatever the day it is decided). Repeating reminders only.
+ */
+export function skipCard(card: ReminderCard, petIds: string[], decidedOn = today(), note = '') {
+  if (!card.repeat) throw new Error('only repeating reminders can be skipped');
+  const { every, unit } = card.repeat;
+  const recs = card.records.filter((r) => petIds.includes(r.petId));
+  return {
+    completions: recs.map((r): Completion => ({ ...newRecord(), reminderId: r.id, date: decidedOn, scheduledDate: r.nextDate, note: note.trim(), skipped: true })),
+    reminders: recs.map((r) => touch({ ...r, nextDate: addInterval(r.nextDate, every, unit) })),
+    nextDate: addInterval(card.nextDate, every, unit),
+  };
+}
 
-/** Past completions of a card's group, one line per day, newest first. Only the latest of each pet can be undone. */
+export type CompletionEntry = { date: string; scheduledDate: string; skipped: boolean; petIds: string[]; completionIds: string[]; delayDays: number; undoable: boolean };
+
+/** Past completions (and skips) of a card's group, one line per day, newest first. Only the latest of each pet can be undone. */
 export function completionHistory(group: Reminder[], completions: Completion[]): CompletionEntry[] {
   const byId = new Map(group.map((r) => [r.id, r]));
   const mine = completions.filter((c) => !c.deletedAt && byId.has(c.reminderId));
@@ -646,8 +670,8 @@ export function completionHistory(group: Reminder[], completions: Completion[]):
   }
   const lines = new Map<string, CompletionEntry>();
   for (const c of mine) {
-    const k = `${c.date}|${c.scheduledDate}`;
-    const e = lines.get(k) ?? { date: c.date, scheduledDate: c.scheduledDate, petIds: [], completionIds: [], delayDays: daysBetween(c.scheduledDate, c.date), undoable: true };
+    const k = `${c.date}|${c.scheduledDate}|${c.skipped}`;
+    const e = lines.get(k) ?? { date: c.date, scheduledDate: c.scheduledDate, skipped: c.skipped, petIds: [], completionIds: [], delayDays: daysBetween(c.scheduledDate, c.date), undoable: true };
     e.petIds.push(byId.get(c.reminderId)!.petId);
     e.completionIds.push(c.id);
     const r = byId.get(c.reminderId)!;

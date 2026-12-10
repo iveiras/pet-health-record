@@ -2,7 +2,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import PetTag from '../lib/components/PetTag.svelte';
-  import { completeReminders, petsQuery, photosQuery, photoSrc, remindersQuery } from '../lib/data';
+  import { completeReminders, petsQuery, photosQuery, photoSrc, remindersQuery, skipReminders } from '../lib/data';
   import { formatDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { contextPet } from '../lib/petContext.svelte';
@@ -24,6 +24,8 @@
   let fromFilter = $state<string | null>(null);
   let date = $state(today());
   let note = $state('');
+  // Done, or skip this repetition (repeating reminders only): the series then keeps its rhythm.
+  let skip = $state(false);
   $effect(() => {
     if (card || !loaded) return;
     const c = reminderCards($reminders!, $pets!.map((p) => p.id)).find((x) => x.records.some((r) => r.id === reminderId));
@@ -41,6 +43,7 @@
   const delay = $derived(card && dateOk ? daysBetween(card.nextDate, date) : 0);
   const next = $derived(card?.repeat && dateOk ? addInterval(date, card.repeat.every, card.repeat.unit) : null);
   const planned = $derived(card?.repeat ? addInterval(card.nextDate, card.repeat.every, card.repeat.unit) : null);
+  const ready = $derived(!!picked.length && (skip || dateOk));
 
   let submitted = $state(false);
   let saving = $state(false);
@@ -48,11 +51,12 @@
   async function onConfirm(e: SubmitEvent) {
     e.preventDefault();
     submitted = true;
-    if (!card || !picked.length || !dateOk) return;
+    if (!card || !ready) return;
     saving = true;
     saveError = false;
     try {
-      await completeReminders(card, picked, date, note);
+      if (skip) await skipReminders(card, picked, note);
+      else await completeReminders(card, picked, date, note);
       back(href.reminders);
     } catch {
       saveError = true;
@@ -68,7 +72,7 @@
   {#if loaded && !card}
     <p class="muted">{t('remForm.notFound')}</p>
   {:else if card}
-    <h1>{t('rem.markDone')}</h1>
+    <h1>{t(skip ? 'done.modeSkip' : 'rem.markDone')}</h1>
     <div class="card summary">
       <h2>{card.name}</h2>
       <div class="sub">{typeLabel(card, t)} · {repeatText(card.repeat, t)}</div>
@@ -81,6 +85,12 @@
     </div>
 
     <form onsubmit={onConfirm} novalidate>
+      {#if card.repeat}
+        <div class="seg mode" role="group" aria-label={t('done.mode')}>
+          <button type="button" aria-pressed={!skip} onclick={() => (skip = false)}>{t('done.modeDone')}</button>
+          <button type="button" aria-pressed={skip} onclick={() => (skip = true)}>{t('done.modeSkip')}</button>
+        </div>
+      {/if}
       {#if card.petIds.length > 1}
         <h2 class="section">{t('done.pets')}</h2>
         {#if fromFilter && petMap.get(fromFilter)}
@@ -104,6 +114,9 @@
         {#if submitted && !picked.length}<p class="msg-error">{t('done.petsRequired')}</p>{/if}
       {/if}
 
+      {#if skip && planned}
+        <div class="card shift date" role="status">{t('done.skipNext', { date: fmt(card.nextDate), next: fmt(planned) })}</div>
+      {:else}
       <label class="field date">
         <span>{t('done.date')}</span>
         <input class="input" type="date" max={today()} bind:value={date} aria-invalid={!dateOk} />
@@ -120,6 +133,7 @@
           {/if}
         </div>
       {/if}
+      {/if}
 
       <label class="field">
         <span>{t('done.note')}</span>
@@ -127,8 +141,12 @@
       </label>
 
       <div class="form-actions">
-        <button type="submit" class="btn primary" disabled={saving || !picked.length || !dateOk}>
-          {picked.length === 1 ? t('done.confirm1') : t('done.confirmN', { n: picked.length })}
+        <button type="submit" class="btn primary" disabled={saving || !ready}>
+          {#if skip}
+            {picked.length === 1 ? t('done.skipConfirm1') : t('done.skipConfirmN', { n: picked.length })}
+          {:else}
+            {picked.length === 1 ? t('done.confirm1') : t('done.confirmN', { n: picked.length })}
+          {/if}
         </button>
       </div>
       {#if saveError}<p class="msg-error" role="alert">{t('common.saveFailed')}</p>{/if}
@@ -190,6 +208,9 @@
   }
   .date {
     margin-top: 16px;
+  }
+  .mode {
+    margin: 16px 0 0;
   }
   .shift {
     padding: 12px;
