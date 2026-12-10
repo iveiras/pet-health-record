@@ -3,6 +3,7 @@
  * The pure rules live in schema.ts; this module adds the device side
  * (files, sharing, prior backup kept for undo).
  */
+import { shareOrDownload, type ShareOutcome } from './share';
 import {
   APP_ID,
   applyChoices,
@@ -31,7 +32,7 @@ export const exportFileName = (at: Date) => {
   return `${APP_ID}-${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}.json`;
 };
 
-export type ExportOutcome = 'shared' | 'downloaded' | 'cancelled';
+export type ExportOutcome = ShareOutcome;
 
 /**
  * Builds the backup and hands it to the phone: the system share sheet when files can
@@ -39,28 +40,9 @@ export type ExportOutcome = 'shared' | 'downloaded' | 'cancelled';
  */
 export async function exportBackup(): Promise<ExportOutcome> {
   const data = await exportAll();
-  const name = exportFileName(new Date());
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], name, { type: 'application/json' });
-
-  if (navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: name });
-      await markExported(data.exportedAt);
-      return 'shared';
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') return 'cancelled';
-      // Some browsers refuse to share; fall back to a download.
-    }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  await markExported(data.exportedAt);
-  return 'downloaded';
+  const outcome = await shareOrDownload(JSON.stringify(data), exportFileName(new Date()), 'application/json');
+  if (outcome !== 'cancelled') await markExported(data.exportedAt);
+  return outcome;
 }
 
 /* ───────── Import ───────── */

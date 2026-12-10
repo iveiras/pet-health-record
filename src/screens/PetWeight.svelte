@@ -66,7 +66,7 @@
 
   <div class="actions">
     <a class="btn primary" href={href.weightNew(id)}><Icon name="plus" size={20} />{t('weight.add')}</a>
-    <a class="btn" href={href.weights}>{t('weight.recordAll')}</a>
+    <a class="link-row" href={href.weightsFrom(id, today(), '')}><Icon name="scale" size={20} />{t('weight.recordMany')}<Icon name="chevron" size={16} /></a>
   </div>
 
   {#if rows.length}

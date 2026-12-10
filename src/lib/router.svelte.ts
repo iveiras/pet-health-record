@@ -8,15 +8,20 @@ export type Route =
   | { name: 'petEdit'; id: string }
   | { name: 'petWeight'; id: string }
   | { name: 'weightForm'; id: string; weightId: string | null }
-  | { name: 'weights' }
+  /** `from`: coming from a single weight, with its pet, date and weight already typed. */
+  | { name: 'weights'; from: { petId: string; date: string; kg: string } | null }
   | { name: 'petNew' }
-  | { name: 'reminders' }
+  | { name: 'reminders'; view: 'list' | 'calendar' }
+  | { name: 'reminderNew' }
+  | { name: 'reminderEdit'; reminderId: string }
+  | { name: 'reminderDone'; reminderId: string }
   | { name: 'sittings' }
   | { name: 'settings' }
   | { name: 'import' };
 
 export function parse(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const [path, query = ''] = hash.replace(/^#\/?/, '').split('?');
+  const parts = path.split('/').filter(Boolean);
   switch (parts[0]) {
     case 'pet': {
       if (!parts[1]) return { name: 'home' };
@@ -29,12 +34,21 @@ export function parse(hash: string): Route {
       }
       return { name: 'pet', id };
     }
-    case 'weights':
-      return { name: 'weights' };
+    case 'weights': {
+      const q = new URLSearchParams(query);
+      const petId = q.get('pet');
+      const date = q.get('date');
+      return { name: 'weights', from: petId && date ? { petId, date, kg: q.get('kg') ?? '' } : null };
+    }
     case 'pets':
       return parts[1] === 'new' ? { name: 'petNew' } : { name: 'home' };
-    case 'reminders':
-      return { name: 'reminders' };
+    case 'reminders': {
+      if (!parts[1]) return { name: 'reminders', view: 'list' };
+      if (parts[1] === 'calendar') return { name: 'reminders', view: 'calendar' };
+      if (parts[1] === 'new') return { name: 'reminderNew' };
+      const reminderId = decodeURIComponent(parts[1]);
+      return parts[2] === 'done' ? { name: 'reminderDone', reminderId } : { name: 'reminderEdit', reminderId };
+    }
     case 'sittings':
       return { name: 'sittings' };
     case 'settings':
@@ -52,8 +66,14 @@ export const href = {
   weightNew: (id: string) => `#/pet/${encodeURIComponent(id)}/weight/new`,
   weightEdit: (id: string, weightId: string) => `#/pet/${encodeURIComponent(id)}/weight/${encodeURIComponent(weightId)}`,
   weights: '#/weights',
+  /** The multi-pet weights form, carrying what was typed in a single weight. */
+  weightsFrom: (petId: string, date: string, kg: string) => `#/weights?${new URLSearchParams({ pet: petId, date, kg })}`,
   petNew: '#/pets/new',
   reminders: '#/reminders',
+  remindersCalendar: '#/reminders/calendar',
+  reminderNew: '#/reminders/new',
+  reminderEdit: (id: string) => `#/reminders/${encodeURIComponent(id)}`,
+  reminderDone: (id: string) => `#/reminders/${encodeURIComponent(id)}/done`,
   sittings: '#/sittings',
   settings: '#/settings',
   import: '#/settings/import',
@@ -73,6 +93,10 @@ export function tabOf(r: Route): Tab {
     case 'sittings':
     case 'settings':
       return r.name;
+    case 'reminderNew':
+    case 'reminderEdit':
+    case 'reminderDone':
+      return 'reminders';
     case 'import':
       return 'settings';
     default:

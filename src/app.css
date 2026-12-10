@@ -355,6 +355,19 @@ h2.section {
   padding: 0 6px;
 }
 
+/* A secondary action written as a link with an icon, e.g. "Record several pets at once". */
+.link-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  margin-top: 8px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
 .btn.small {
   width: auto;
   min-height: 40px;

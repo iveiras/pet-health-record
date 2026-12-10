@@ -2,12 +2,12 @@
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
-  import { petQuery, photosQuery, photoSrc, setArchived, weightsQuery } from '../lib/data';
+  import { petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
   import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { href } from '../lib/router.svelte';
-  import { addDays, ageOn, today } from '../lib/schema';
+  import { addDays, ageOn, dueInfo, today } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
@@ -15,7 +15,20 @@
   const weights = $derived(weightsQuery(id));
   const photos = photosQuery();
 
-  const sections: { key: MessageKey }[] = [{ key: 'pet.history' }, { key: 'pet.reminders' }, { key: 'pet.health' }, { key: 'pet.diet' }];
+  const sections: { key: MessageKey }[] = [{ key: 'pet.history' }, { key: 'pet.health' }, { key: 'pet.diet' }];
+  // Reminders tile: overdue count, or the next date. Opening it lands on Reminders filtered by this pet.
+  const reminders = remindersQuery();
+  const pending = $derived(($reminders ?? []).filter((r) => r.petId === id && r.active).sort((a, b) => a.nextDate.localeCompare(b.nextDate)));
+  const overdue = $derived(pending.filter((r) => dueInfo(r.nextDate).bucket === 'overdue').length);
+  const remindersSub = $derived(
+    overdue
+      ? overdue === 1
+        ? t('pet.remindersOverdue1')
+        : t('pet.remindersOverdue', { n: overdue })
+      : pending.length
+        ? t('pet.remindersNext', { date: formatDate(pending[0].nextDate, locale(), { day: 'numeric', month: 'short' }) })
+        : t('pet.remindersNone'),
+  );
   const none = $derived(t('common.none'));
 
   const latest = $derived($weights?.length ? $weights[$weights.length - 1] : null);
@@ -106,6 +119,10 @@
 
     <h2 class="section">{t('pet.modules')}</h2>
     <div class="tiles">
+      <a class="tile link" href={href.reminders}>
+        <span class="tile-title">{t('pet.reminders')}</span>
+        <span class="tile-sub" class:late={overdue > 0}>{remindersSub}</span>
+      </a>
       {#each sections as s (s.key)}
         <div class="tile" aria-disabled="true">
           <span class="tile-title">{t(s.key)}</span>
@@ -197,5 +214,13 @@
   .tile-sub {
     font-size: 13px;
     color: var(--muted);
+  }
+  .tile.link {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .tile-sub.late {
+    color: var(--danger);
+    font-weight: 600;
   }
 </style>

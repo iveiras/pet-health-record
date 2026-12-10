@@ -5,6 +5,7 @@
   import { addWeights, allWeightsQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
   import { formatDate, formatKg } from '../lib/format';
   import { locale, t, tMaybe } from '../lib/i18n/index.svelte';
+  import { untrack } from 'svelte';
   import { back, href } from '../lib/router.svelte';
   import { lastWeightBefore, parseKg, today, weightWarnings } from '../lib/schema';
 
@@ -12,8 +13,12 @@
   const photos = photosQuery();
   const all = allWeightsQuery();
 
-  let date = $state(today());
-  let values = $state<Record<string, string>>({});
+  /** Coming from a single weight: its date and the weight already typed come along. */
+  let { from = null }: { from?: { petId: string; date: string; kg: string } | null } = $props();
+  const start = untrack(() => from);
+
+  let date = $state(start?.date ?? today());
+  let values = $state<Record<string, string>>(start?.kg ? { [start.petId]: start.kg } : {});
   let saving = $state(false);
   let savedCount = $state<number | null>(null);
 
@@ -55,7 +60,7 @@
 </script>
 
 <main class="page">
-  <button type="button" class="back" onclick={() => back(href.home)}><Icon name="back" size={20} />{t('common.back')}</button>
+  <button type="button" class="back" onclick={() => back(start ? href.petWeight(start.petId) : href.home)}><Icon name="back" size={20} />{t('common.back')}</button>
   <h1>{t('weights.title')}</h1>
   <p class="note intro">{t('weights.note')}</p>
 

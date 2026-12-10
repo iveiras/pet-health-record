@@ -12,6 +12,9 @@
   import PetProfile from './screens/PetProfile.svelte';
   import PetWeight from './screens/PetWeight.svelte';
   import Placeholder from './screens/Placeholder.svelte';
+  import ReminderDone from './screens/ReminderDone.svelte';
+  import ReminderForm from './screens/ReminderForm.svelte';
+  import Reminders from './screens/Reminders.svelte';
   import Settings from './screens/Settings.svelte';
   import WeightForm from './screens/WeightForm.svelte';
   import WeightsAll from './screens/WeightsAll.svelte';
@@ -51,9 +54,19 @@
       <WeightForm id={route.id} weightId={route.weightId} />
     {/key}
   {:else if route.name === 'weights'}
-    <WeightsAll />
+    <WeightsAll from={route.from} />
   {:else if route.name === 'reminders'}
-    <Placeholder title="nav.reminders" text="placeholder.reminders" filterable />
+    <Reminders view={route.view} />
+  {:else if route.name === 'reminderNew'}
+    <ReminderForm reminderId={null} />
+  {:else if route.name === 'reminderEdit'}
+    {#key route.reminderId}
+      <ReminderForm reminderId={route.reminderId} />
+    {/key}
+  {:else if route.name === 'reminderDone'}
+    {#key route.reminderId}
+      <ReminderDone reminderId={route.reminderId} />
+    {/key}
   {:else if route.name === 'sittings'}
     <Placeholder title="nav.sittings" text="placeholder.sittings" filterable />
   {:else if route.name === 'settings'}

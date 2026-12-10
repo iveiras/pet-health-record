@@ -456,11 +456,10 @@ export const newRecord = () => ({
 /** Marks a record as modified. To delete: touch({ ...r, deletedAt: now() }). */
 export const touch = <T extends { updatedAt: string }>(r: T): T => ({ ...r, updatedAt: now() });
 
-/* ───────────────────────── Predefined pets (v1 and v2) ─────────────────────────
- * FIXED ids: both phones create the same pets with the same ids, so merging never
- * duplicates them. Name, breed, etc. are edited in the profile; pets cannot be added
- * or removed. Default names are data (Spanish) and can be renamed.
- * In v3 (APK) pets will be configured by import and this seed will no longer be used.
+/* ───────────────────────── Default pets ─────────────────────────
+ * Created on the very first run only, with FIXED ids: if both phones start from them,
+ * merging never duplicates them. Afterwards pets belong to the user (add, edit, archive,
+ * delete). Default names are data (Spanish) and can be renamed.
  */
 export const PREDEFINED_PETS = [
   { id: '7f1dbafd-5faa-4605-a8a1-4a28a001fc70', name: 'Gato 1', species: 'cat', theme: 'cat1', order: 0 },
@@ -539,6 +538,144 @@ export function lastDatesByType(reminders: Reminder[], completions: Completion[]
     if (!res.has(k) || res.get(k)! < c.date) res.set(k, c.date);
   }
   return res;
+}
+
+export type ReminderType = (typeof REMINDER_TYPES)[number];
+export type Repeat = Reminder['repeat'];
+/** What the reminder form edits: shared by every pet of a group, except the date. */
+export type ReminderDef = Pick<Reminder, 'name' | 'type' | 'customType' | 'notes' | 'nextDate' | 'repeat'>;
+
+/**
+ * A card of the reminders list: the active records of one group that share the same next date.
+ * Pets of a group start together and split into several cards when completed on different days.
+ */
+export type ReminderCard = {
+  key: string;
+  groupKey: string;
+  nextDate: string;
+  records: Reminder[]; // one per pet, in the pets' order
+  petIds: string[];
+  name: string;
+  type: ReminderType;
+  customType: string;
+  notes: string;
+  repeat: Repeat;
+};
+
+/** Filter key of a reminder's type: the built-in type, or `other:<name>` for the user's own types. */
+export const reminderTypeKey = (r: Pick<Reminder, 'type' | 'customType'>) =>
+  r.type === 'other' ? `other:${r.customType.trim()}` : r.type;
+
+/** Cards of the active reminders of the given pets (deleted or archived pets are left out), by date. */
+export function reminderCards(reminders: Reminder[], petOrder: string[]): ReminderCard[] {
+  const rank = new Map(petOrder.map((id, i) => [id, i]));
+  const cards = new Map<string, ReminderCard>();
+  for (const r of reminders) {
+    if (r.deletedAt || !r.active || !rank.has(r.petId)) continue;
+    const groupKey = r.groupId ?? r.id;
+    const key = `${groupKey}|${r.nextDate}`;
+    let c = cards.get(key);
+    if (!c) {
+      c = { key, groupKey, nextDate: r.nextDate, records: [], petIds: [], name: r.name, type: r.type, customType: r.customType, notes: r.notes, repeat: r.repeat };
+      cards.set(key, c);
+    }
+    c.records.push(r);
+  }
+  for (const c of cards.values()) {
+    c.records.sort((a, b) => rank.get(a.petId)! - rank.get(b.petId)!);
+    c.petIds = c.records.map((r) => r.petId);
+  }
+  return [...cards.values()].sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
+}
+
+/** Days until the date (negative when overdue) and the list section it belongs to. */
+export function dueInfo(nextDate: string, day = today()) {
+  const days = daysBetween(day, nextDate);
+  return { days, bucket: days < 0 ? 'overdue' : days <= 7 ? 'week' : 'later' } as const;
+}
+
+/** The pet records to write when the form is saved (a new group when `card` is null). */
+export function planReminderSave(def: ReminderDef, petIds: string[], card: ReminderCard | null, group: Reminder[], at = now()): Reminder[] {
+  const shared = { name: def.name.trim(), type: def.type, customType: def.type === 'other' ? def.customType.trim() : '', notes: def.notes.trim(), repeat: def.repeat };
+  const fresh = (petId: string, groupId: string): Reminder =>
+    Reminder.parse({ ...newRecord(), createdAt: at, updatedAt: at, petId, groupId, ...shared, nextDate: def.nextDate, active: true });
+  if (!card) {
+    const groupId = crypto.randomUUID();
+    return petIds.map((p) => fresh(p, groupId));
+  }
+  const groupId = card.records[0].groupId ?? crypto.randomUUID();
+  const out = new Map<string, Reminder>();
+  const put = (r: Reminder, patch: Partial<Reminder>) => {
+    const base = out.get(r.id) ?? r;
+    const next = { ...base, ...patch };
+    if (JSON.stringify(next) !== JSON.stringify(base) || out.has(r.id)) out.set(r.id, { ...next, updatedAt: at });
+  };
+  // What and how often: the same for the whole group. When: this card only.
+  for (const r of group) if (!r.deletedAt && r.active) put(r, { ...shared, groupId });
+  const inCard = new Map(card.records.map((r) => [r.petId, r]));
+  for (const petId of petIds) {
+    const own = inCard.get(petId) ?? group.find((r) => !r.deletedAt && r.active && r.petId === petId);
+    if (own) put(own, { ...shared, groupId, nextDate: def.nextDate });
+    else out.set(`new:${petId}`, fresh(petId, groupId));
+  }
+  for (const r of card.records) if (!petIds.includes(r.petId)) put(r, { deletedAt: at });
+  return [...out.values()].map((r) => Reminder.parse(r));
+}
+
+/** Marks the chosen pets of a card as done on the actual date (see completeReminder). */
+export function completeCard(card: ReminderCard, petIds: string[], actualDate: string, note = '') {
+  const done = card.records.filter((r) => petIds.includes(r.petId)).map((r) => completeReminder(r, actualDate, note.trim()));
+  return {
+    completions: done.map((d) => d.completion),
+    reminders: done.map((d) => d.updated),
+    delayDays: daysBetween(card.nextDate, actualDate),
+    nextDate: card.repeat ? addInterval(actualDate, card.repeat.every, card.repeat.unit) : null,
+  };
+}
+
+export type CompletionEntry = { date: string; scheduledDate: string; petIds: string[]; completionIds: string[]; delayDays: number; undoable: boolean };
+
+/** Past completions of a card's group, one line per day, newest first. Only the latest of each pet can be undone. */
+export function completionHistory(group: Reminder[], completions: Completion[]): CompletionEntry[] {
+  const byId = new Map(group.map((r) => [r.id, r]));
+  const mine = completions.filter((c) => !c.deletedAt && byId.has(c.reminderId));
+  const latest = new Map<string, Completion>();
+  for (const c of mine) {
+    const l = latest.get(c.reminderId);
+    if (!l || c.date > l.date || (c.date === l.date && c.createdAt > l.createdAt)) latest.set(c.reminderId, c);
+  }
+  const lines = new Map<string, CompletionEntry>();
+  for (const c of mine) {
+    const k = `${c.date}|${c.scheduledDate}`;
+    const e = lines.get(k) ?? { date: c.date, scheduledDate: c.scheduledDate, petIds: [], completionIds: [], delayDays: daysBetween(c.scheduledDate, c.date), undoable: true };
+    e.petIds.push(byId.get(c.reminderId)!.petId);
+    e.completionIds.push(c.id);
+    const r = byId.get(c.reminderId)!;
+    // Undoing puts the date back, so only the pet's latest completion of a live reminder qualifies.
+    if (latest.get(c.reminderId)?.id !== c.id || r.deletedAt) e.undoable = false;
+    lines.set(k, e);
+  }
+  return [...lines.values()].sort((a, b) => b.date.localeCompare(a.date) || b.scheduledDate.localeCompare(a.scheduledDate));
+}
+
+/** Undoes a completion: it is deleted and the reminder goes back to its scheduled date, active again. */
+export function undoCompletion(c: Completion, r: Reminder, at = now()) {
+  return {
+    completion: { ...c, deletedAt: at, updatedAt: at },
+    reminder: { ...r, nextDate: c.scheduledDate, active: true, updatedAt: at },
+  };
+}
+
+/** Dates of a card between `from` and `to` (inclusive): the next one and, if it repeats, the following ones. */
+export function occurrences(card: Pick<ReminderCard, 'nextDate' | 'repeat'>, from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let k = 0; k < 500; k++) {
+    const d = k === 0 ? card.nextDate : card.repeat ? addInterval(card.nextDate, card.repeat.every * k, card.repeat.unit) : null;
+    if (!d || d > to) break;
+    if (d >= from) out.push(d);
+    if (!card.repeat) break;
+  }
+  return out;
 }
 
 /* ───────────────────────── Rules: pets and weight ───────────────────────── */

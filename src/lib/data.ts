@@ -5,6 +5,9 @@
 import Dexie, { liveQuery } from 'dexie';
 import type { ProcessedPhoto } from './image';
 import {
+  completeCard,
+  planReminderSave,
+  undoCompletion,
   cascadeDeletes,
   db,
   deviceId,
@@ -18,8 +21,12 @@ import {
   sortedWeights,
   touch,
   WeightEntry as WeightSchema,
+  type Completion,
   type Pet,
   type Photo,
+  type Reminder,
+  type ReminderCard,
+  type ReminderDef,
   type TableName,
   type WeightEntry,
 } from './schema';
@@ -235,6 +242,74 @@ export async function addWeights(date: string, entries: { petId: string; kg: num
   const rows = entries.map((e) => WeightSchema.parse({ ...newRecord(), petId: e.petId, date, kg: e.kg, note: '' }));
   await db.weights.bulkAdd(rows);
   return rows.length;
+}
+
+/* ───────── Reminders ───────── */
+
+export const remindersQuery = () => liveQuery(async () => (await db.reminders.toArray()).filter((r) => !r.deletedAt));
+export const completionsQuery = () => liveQuery(async () => (await db.completions.toArray()).filter((c) => !c.deletedAt));
+
+/** Plain copy: screens may hold cards in Svelte state, whose proxies IndexedDB cannot store. */
+const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+
+/** Every record of a card's group (a lone record without group is its own group). */
+async function groupOf(card: ReminderCard): Promise<Reminder[]> {
+  const gid = card.records[0].groupId;
+  return gid ? (await db.reminders.where('groupId').equals(gid).toArray()).filter((r) => !r.deletedAt) : card.records;
+}
+export const reminderGroupQuery = (card: ReminderCard) => liveQuery(() => groupOf(card));
+
+/** Completions of reminders that have just been deleted go with them (no record points to a deleted one). */
+async function deleteCompletionsOf(reminderIds: string[], at: string) {
+  if (!reminderIds.length) return;
+  const cs = (await db.completions.where('reminderId').anyOf(reminderIds).toArray()).filter((c) => !c.deletedAt);
+  await db.completions.bulkPut(cs.map((c) => ({ ...c, deletedAt: at, updatedAt: at })));
+}
+
+/** Creates a reminder for the chosen pets (card null) or saves the edits of a card. */
+export async function saveReminder(def: ReminderDef, petIds: string[], card: ReminderCard | null) {
+  [def, petIds, card] = plain([def, petIds, card]);
+  await db.transaction('rw', db.reminders, db.completions, async () => {
+    const at = now();
+    const changed = planReminderSave(def, petIds, card, card ? await groupOf(card) : [], at);
+    await db.reminders.bulkPut(changed);
+    await deleteCompletionsOf(changed.filter((r) => r.deletedAt).map((r) => r.id), at);
+  });
+}
+
+/** Marks the chosen pets of a card as done; returns the delay in days and the next date. */
+export async function completeReminders(card: ReminderCard, petIds: string[], date: string, note: string) {
+  [card, petIds] = plain([card, petIds]);
+  const done = completeCard(card, petIds, date, note);
+  await db.transaction('rw', db.reminders, db.completions, async () => {
+    await db.completions.bulkAdd(done.completions);
+    await db.reminders.bulkPut(done.reminders);
+  });
+  return done;
+}
+
+/** Undoes completions: each reminder goes back to the date it had before. */
+export async function undoCompletions(ids: string[]) {
+  await db.transaction('rw', db.reminders, db.completions, async () => {
+    const at = now();
+    for (const c of (await db.completions.bulkGet(ids)) as (Completion | undefined)[]) {
+      const r = c && !c.deletedAt ? await db.reminders.get(c.reminderId) : undefined;
+      if (!c || !r) continue;
+      const u = undoCompletion(c, r, at);
+      await db.completions.put(u.completion);
+      await db.reminders.put(u.reminder);
+    }
+  });
+}
+
+/** Deletes a card's reminders (the pets shown on it) and their completions. */
+export async function deleteReminderCard(card: ReminderCard) {
+  card = plain(card);
+  await db.transaction('rw', db.reminders, db.completions, async () => {
+    const at = now();
+    await db.reminders.bulkPut(card.records.map((r) => ({ ...r, deletedAt: at, updatedAt: at })));
+    await deleteCompletionsOf(card.records.map((r) => r.id), at);
+  });
 }
 
 export type { Pet, WeightEntry };
