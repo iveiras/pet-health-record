@@ -1,5 +1,5 @@
 <script lang="ts">
-  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x';
+  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x' | 'more' | 'scale';
   let { name, size = 24 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -45,6 +45,10 @@
     </g>
   {:else if name === 'funnel'}
     <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+  {:else if name === 'more'}
+    <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></g>
+  {:else if name === 'scale'}
+    <rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8.5 10a3.5 3.5 0 0 1 7 0M12 10l1.6-1.8" />
   {:else if name === 'x'}
     <path d="M6 6l12 12M18 6L6 18" />
   {:else if name === 'clock'}

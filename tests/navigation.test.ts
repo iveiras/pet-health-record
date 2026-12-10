@@ -50,3 +50,20 @@ describe('pet in context', () => {
     expect(contextPet()).toBeNull();
   });
 });
+
+describe('reminder and weight routes', () => {
+  it('parses the reminder screens and keeps them under the Reminders tab', () => {
+    expect(parse(href.reminders)).toEqual({ name: 'reminders', view: 'list' });
+    expect(parse(href.remindersCalendar)).toEqual({ name: 'reminders', view: 'calendar' });
+    expect(parse(href.reminderNew)).toEqual({ name: 'reminderNew' });
+    expect(parse(href.reminderEdit('r1'))).toEqual({ name: 'reminderEdit', reminderId: 'r1' });
+    expect(parse(href.reminderDone('r1'))).toEqual({ name: 'reminderDone', reminderId: 'r1' });
+    expect(tabOf(parse(href.reminderDone('r1')))).toBe('reminders');
+    expect(pickerModeOf(parse(href.remindersCalendar))).toBe('filter');
+    expect(pickerModeOf(parse(href.reminderNew))).toBe('disabled');
+  });
+
+  it('carries a typed single weight into the multi-pet form', () => {
+    expect(parse(href.weightsFrom(ID, '2026-12-09', '24,6'))).toEqual({ name: 'weights', from: { petId: ID, date: '2026-12-09', kg: '24,6' } });
+  });
+});

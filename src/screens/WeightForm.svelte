@@ -5,7 +5,7 @@
   import { deleteWeight, getWeight, petQuery, saveWeight, weightsQuery } from '../lib/data';
   import { formatDate, formatKg } from '../lib/format';
   import { locale, t, tMaybe } from '../lib/i18n/index.svelte';
-  import { back, href } from '../lib/router.svelte';
+  import { back, href, replaceTo } from '../lib/router.svelte';
   import { lastWeightBefore, parseKg, today, weightWarnings } from '../lib/schema';
 
   let { id, weightId }: { id: string; weightId: string | null } = $props();
@@ -115,6 +115,17 @@
       </div>
       {#if saveError}<p class="msg-error" role="alert">{t('common.saveFailed')}</p>{/if}
     </form>
+    {#if !weightId}
+      <!-- Weighing several pets: carry on in the multi-pet form with what is already typed. -->
+      <a
+        class="link-row"
+        href={href.weightsFrom(id, date, kgText)}
+        onclick={(e) => {
+          e.preventDefault();
+          replaceTo(href.weightsFrom(id, date, kgText));
+        }}><Icon name="scale" size={20} />{t('weight.recordMany')}<Icon name="chevron" size={16} /></a
+      >
+    {/if}
   {/if}
 </main>
 

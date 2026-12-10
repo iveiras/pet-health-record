@@ -15,7 +15,8 @@
   const active = $derived(tabOf(route));
   const mode = $derived(pickerModeOf(route));
   // The pet shown on the centre button: the route's own pet, or the filter in reminders/sittings.
-  const shownId = $derived(mode === 'filter' ? contextPet() : mode === 'open' ? null : (petOf(route) ?? null));
+  // On forms it stays visible (dimmed): the route's own pet, or the filter the form was opened from.
+  const shownId = $derived(mode === 'filter' ? contextPet() : mode === 'open' ? null : (petOf(route) ?? (mode === 'disabled' ? contextPet() : null)));
   const shown = $derived(shownId ? ($allPets ?? []).find((p) => p.id === shownId) : undefined);
   const filtering = $derived(mode === 'filter');
 
@@ -44,6 +45,52 @@
     } else {
       go(href.pet(id));
     }
+  }
+
+  /* Swipe the centre button: left = next pet, right = previous (Overview order, wrapping round).
+     Does what choosing that pet in the picker would do. Only with two or more pets, never on forms. */
+  const canSwipe = $derived(mode !== 'disabled' && ($pets?.length ?? 0) > 1);
+  const SWIPE = 36;
+  let dragX = $state(0);
+  let drag: { x: number; y: number; id: number } | null = null;
+  let swiped = false;
+  function onPointerDown(e: PointerEvent) {
+    swiped = false;
+    if (!canSwipe) return;
+    drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+  }
+  function onPointerMove(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > Math.abs(e.clientY - drag.y)) dragX = Math.max(-44, Math.min(44, dx));
+  }
+  function onPointerUp(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag = null;
+    dragX = 0;
+    if (Math.abs(dx) >= SWIPE && Math.abs(dx) > Math.abs(dy)) {
+      swiped = true;
+      step(dx < 0 ? 1 : -1);
+    }
+  }
+  function onPointerCancel() {
+    drag = null;
+    dragX = 0;
+  }
+  function step(dir: 1 | -1) {
+    const list = $pets ?? [];
+    if (list.length < 2) return;
+    const i = list.findIndex((p) => p.id === shownId);
+    const j = i < 0 ? (dir === 1 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+    choose(list[j].id);
+  }
+  function onButtonClick() {
+    // A swipe also ends in a click: it must not open the picker.
+    if (swiped) swiped = false;
+    else open();
   }
 
   function clearFilter() {
@@ -77,9 +124,14 @@
     disabled={mode === 'disabled'}
     aria-label={buttonLabel}
     aria-haspopup="dialog"
-    onclick={open}
+    onclick={onButtonClick}
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={onPointerUp}
+    onpointercancel={onPointerCancel}
+    class:swipe={canSwipe}
   >
-    <span class="face">
+    <span class="face" class:dragging={dragX !== 0} style:transform={dragX ? `translateX(${dragX}px)` : undefined}>
       {#if shown}
         <span class="ring"><PetAvatar pet={shown} photo={photoSrc($photos?.get(shown.id))} size={48} /></span>
       {:else}
@@ -155,6 +207,15 @@
   .pet-btn:disabled {
     opacity: 0.4;
     cursor: default;
+  }
+  .pet-btn.swipe {
+    touch-action: none;
+  }
+  .face {
+    transition: transform 0.15s ease-out;
+  }
+  .face.dragging {
+    transition: none;
   }
   .face {
     position: relative;

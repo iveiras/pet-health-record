@@ -52,6 +52,7 @@ El esquema ya incluye las tablas de costes y analíticas, para no tener que migr
   - **Recordatorios y Cuidados**: filtra. Sin filtro dice «Filtrar»; con filtro, la pantalla toma los colores del animal y muestra «Solo <animal> ×». El filtro se quita con esa ×, con «Quitar filtro» o eligiendo otra vez el mismo animal. No hay opción «Todos»: sin animal elegido se ve todo.
   - **Formularios y flujos** (editar ficha, nuevo animal, pesos, importar): el botón se desactiva para no perder cambios sin guardar.
   - **El animal te acompaña**: al visitar un animal queda en contexto; al ir desde él a Recordatorios o Cuidados se llega ya filtrado. Vista general y Ajustes lo quitan. Solo dura la sesión (no se guarda ni se exporta).
+  - **Deslizar**: al deslizar el botón central a izquierda o derecha se pasa al animal siguiente o anterior (orden de Vista general, en bucle) y se hace lo mismo que al elegirlo en el selector. Solo con dos o más animales activos; nunca en formularios.
   - **Las acciones con un filtro puesto siempre dejan elegir los animales**: el detalle se abre con el animal filtrado marcado y los demás disponibles (ver §5.2 y §5.6).
 - **Tema por animal**: en las pantallas de un animal, el fondo es pastel, el color de acento es el suyo y la cabecera muestra su foto y su nombre. En las vistas globales, cada animal se identifica con su color y su foto en etiquetas y filas. El color nunca es la única pista: siempre va acompañado del nombre.
 
@@ -75,7 +76,7 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 ## 5. Módulos y reglas de negocio
 
 ### 5.1 Vista general, fichas y peso
-- **Vista general** (antes Inicio): los animales activos en lista (avatar, nombre, especie, edad y último peso) con un enlace «Añadir», acceso directo a «Registrar pesos», recordatorios próximos y vencidos, y seguimientos abiertos.
+- **Vista general** (antes Inicio): los animales activos en lista (avatar, nombre, especie, edad y último peso) con un enlace «Añadir», los recordatorios de los próximos 7 días (§5.2) y, desde la fase 5, los seguimientos abiertos.
 - **Ficha**: especie y edad (calculada con la fecha de nacimiento: «6 años», «1 año y 3 meses», «8 meses»), peso actual con la variación desde el registro anterior y un minigráfico de los últimos 6 meses, los datos, y accesos a historial, recordatorios, seguimientos, dieta y, en la v2, analíticas y costes.
 - **Editar ficha**: nombre (obligatorio), especie (gato o perro), raza, sexo, esterilizado, fecha de nacimiento (no futura), chip, alergias, medicación crónica y paleta de color. Al guardar se vuelve a la pantalla anterior.
 - **Añadir un animal** («Añadir» en Vista general): el mismo formulario, con especie y sexo obligatorios y sin valor por defecto, y ya marcada la primera paleta que no use ningún animal activo. Se añade al final de la lista y se abre su ficha (al volver se llega a Vista general). La foto se añade después desde «Editar ficha».
@@ -83,21 +84,26 @@ Todos los colores (de la app y de cada animal, claros y oscuros) están en `src/
 - **Archivar** (en «Editar ficha», con confirmación): el animal desaparece de Vista general, del botón de animal y de todas las listas, pero conserva todos sus datos. Los archivados aparecen en Ajustes, desde donde se abren y se recuperan; la ficha de un animal archivado muestra un aviso con «Recuperar». Pensado para un animal que ha fallecido o ya no vive en casa.
 - **Eliminar** (en «Editar ficha», con una confirmación que indica cuántos registros de cada tipo se van con él): borra lógicamente el animal y, en cascada, todo lo que apunta a él (pesos, foto, recordatorios y sus realizaciones, historial, dieta, suplementos, seguimientos, marcas…); se quita de los cuidados compartidos con otros animales y un cuidado que se queda sin animales se borra. Se sincroniza como cualquier borrado y solo se deshace importando una copia anterior. La misma cascada se aplica al importar, de modo que un registro que el otro móvil añada a un animal eliminado aquí nunca queda huérfano.
 - **Foto** (en «Editar ficha»): «Cambiar foto» abre la galería o la cámara del móvil. La imagen se recorta en cuadrado, se reduce a 512 px y se guarda como WebP (o JPEG si el navegador no codifica WebP) con calidad 0,8, unos 30–80 KB. Hay una foto viva por animal: al cambiarla se actualiza el mismo registro y «Quitar foto» lo marca como borrado. Los cambios de foto se guardan al momento, aparte del formulario.
-- **Peso**: historial por animal con gráfico (6 meses / 1 año / todo; al tocar o con las flechas se ve cada valor y su fecha) y la lista de registros con la variación respecto al anterior, que hace de vista en tabla del gráfico. Los registros se pueden añadir, editar o borrar (borrado lógico). El **registro global** anota los pesos de varios animales en la misma fecha; los que se dejan vacíos se omiten.
+- **Peso**: historial por animal con gráfico (6 meses / 1 año / todo; al tocar o con las flechas se ve cada valor y su fecha) y la lista de registros con la variación respecto al anterior, que hace de vista en tabla del gráfico. Los registros se pueden añadir, editar o borrar (borrado lógico). El **registro global** anota los pesos de varios animales en la misma fecha; los que se dejan vacíos se omiten. Se llega con «Registrar varios animales a la vez» desde «Nuevo peso» (con la fecha y el peso ya escritos) y desde la pantalla de peso de cada animal.
 - **Peso de referencia** (igual en el formulario individual y en el global): cada casilla de peso vacía muestra, en gris y cursiva, el último peso del animal **anterior** a la fecha elegida. No se rellena nada hasta que el usuario toca la casilla vacía: entonces se copia ese peso, seleccionado y listo para ajustarlo. Así nunca se guarda un peso antiguo por error, pero siempre se puede consultar. Un valor copiado que el usuario no ha editado sigue a la fecha si esta cambia; sin peso anterior la casilla muestra «—».
 - El peso admite coma o punto («4,5» o «4.5»), hasta 2 decimales y como máximo 200 kg. Avisos (no bloquean): peso fuera de 0,2–120 kg, o un segundo peso del mismo animal el mismo día.
 
 ### 5.2 Recordatorios
-- **Campos**: nombre, tipo, animales, próxima fecha, repetición (o «solo una vez») y notas.
+- **Campos**: nombre, tipo, animales, próxima fecha, repetición (cada N días, semanas, meses o años, o «solo una vez») y notas.
 - **Varios animales**: se crea un registro por animal, unidos por `groupId`, para que cada uno tenga su propio estado de «hecho».
-- **Tipos**: vacuna, antiparasitario, comida, coprológico, revisión, analítica y «Otro…». Con «Otro…» se escribe el nombre del tipo, que pasa a aparecer en los filtros.
-- **Filtros**: por animal (con el botón de animal de la barra inferior, §4) y por tipo. Solo se muestran los tipos que ya existen.
-- **Completar**: se pide la fecha real de realización y se guarda junto a la programada. **La siguiente fecha es la fecha real más el intervalo**, así que un retraso o adelanto de N días desplaza toda la serie N días (`completeReminder`). Un recordatorio sin repetición queda inactivo.
-- Al completar uno de grupo, se pueden elegir qué animales del grupo lo hicieron. Vienen todos marcados, salvo si la lista está filtrada por un animal: entonces solo viene marcado ese y los demás siguen pendientes si no se marcan.
-- Un recordatorio nuevo creado con la lista filtrada por un animal viene con ese animal marcado; se pueden añadir otros.
-- **Vistas**: lista (vencidos y próximos, con los que vencen en 7 días resaltados) y calendario mensual con puntos de color por animal.
-- **Exportar a Google Calendar** (.ics) desde el menú ⋯, sin protagonismo.
-- **Formulario**: el mismo para crear y editar. Al editar se añaden las realizaciones anteriores y el botón de eliminar.
+- **Tarjetas**: la lista muestra una tarjeta por grupo y próxima fecha. Los animales de un grupo empiezan en una tarjeta y se separan en varias cuando se hacen en días distintos (p. ej. Perro 1 vacunado hoy y Perro 2 aún pendiente). No se muestran los recordatorios de animales archivados.
+- **Editar una tarjeta**: nombre, tipo, repetición y notas se aplican a todos los animales del grupo (el formulario lo avisa cuando alguno está en otra fecha); la próxima fecha, solo a los de la tarjeta. Marcar un animal lo añade al grupo con la fecha de la tarjeta (si ya estaba en el grupo con otra fecha, pasa a esta); desmarcarlo lo quita.
+- **Tipos**: vacuna, antiparasitario, comida, coprológico, revisión, analítica y «Otro…». Con «Otro…» se escribe el nombre del tipo (se ofrecen los ya usados), que pasa a aparecer en los filtros.
+- **Filtros**: por animal (con el botón de animal de la barra inferior, §4) y por tipo, con botones solo para los tipos en uso.
+- **Lista**: secciones Vencidos, Esta semana (vencen en 7 días o menos) y Más adelante, por fecha. Cada tarjeta tiene «Marcar como hecho» y «Editar».
+- **Marcar como hecho** (pantalla propia): los animales a los que se aplica, la fecha real (no posterior a hoy), una nota opcional y lo que supone: retraso o adelanto y la próxima fecha («Próxima: 10 dic 2027, en lugar del 2 dic 2027»). Se guarda junto a la fecha programada. **La siguiente fecha es la fecha real más el intervalo**, así que un retraso o adelanto de N días desplaza toda la serie N días (`completeReminder`). Un recordatorio sin repetición queda inactivo y sale de la lista. Vienen marcados todos los animales de la tarjeta, salvo si la lista está filtrada por un animal: entonces solo viene marcado ese y los demás siguen pendientes si no se marcan.
+- **Saltar esta vez** (solo recordatorios que se repiten, en la misma pantalla): una repetición que no se va a hacer (p. ej. el collar antiparasitario de invierno) se salta para los animales elegidos. No se pide fecha; **la serie mantiene su ritmo**: la siguiente es la fecha programada más el intervalo («Se salta la del 1 dic. Próxima: 1 abr 2027»). Se guarda como una realización con `skipped`. Los saltos se deciden cuando llega la repetición, no se planifican por adelantado, porque un retraso posterior movería la fecha marcada.
+- **Realizaciones anteriores**: se ven en el formulario de edición, una línea por día con sus animales y cómo fue (a tiempo, N días tarde o antes, o saltada, con la fecha programada). La última de cada animal se puede **deshacer**: se borra y el recordatorio vuelve a su fecha anterior. Los saltos no cuentan como «última vez» en el historial extendido.
+- **Eliminar** (en el formulario de edición, con confirmación): borra los recordatorios de los animales de la tarjeta y sus realizaciones.
+- **Calendario**: cuadrícula mensual (empieza en lunes) con un punto del color de cada animal en cada fecha, incluidas las **repeticiones previstas**; al tocar un día se listan sus recordatorios. Con las flechas se cambia de mes y «Hoy» vuelve al actual.
+- **Añadir a Google Calendar** (formulario de edición, una serie cada vez): un enlace de «añadir evento» de Google Calendar (`calendar/render?action=TEMPLATE`) que en Android abre el editor de la app Google Calendar ya relleno: título con los animales, evento de día completo en la próxima fecha, tipo, repetición y notas en la descripción, y la repetición como `recur=RRULE:…`. Una app web no puede abrir directamente el editor de calendario del móvil (Chrome solo abre apps que aceptan enlaces desde el navegador). El evento es una copia: los retrasos o saltos posteriores en la app no le llegan (un salto allí es «eliminar solo este evento»). Se sustituirá por acceso nativo al calendario en la APK (v3).
+- **Formulario**: el mismo para crear y editar. Uno nuevo viene con el animal del filtro marcado si lo hay; se pueden añadir otros.
+- **Vista general**: «Próximos 7 días» lista los recordatorios vencidos y los que vencen en 7 días, cada uno con un botón para marcarlo como hecho, y un enlace a todos los recordatorios. La ficha del animal tiene una tarjeta Recordatorios con sus vencidos o su próxima fecha, que abre Recordatorios filtrado por ese animal.
 
 ### 5.3 Historial médico
 - **Entrada**: fecha, tipo (consulta, diagnóstico, tratamiento, vacuna, prueba, cirugía u otro), título, descripción, clínica y si es relevante.
@@ -160,7 +166,7 @@ El tipo se elige con un **desplegable**: Digestivo, Respiratorio, Otros, Bultos 
 ### 5.8 Idioma
 - **Ajustes › Idioma**: español (por defecto) o inglés. El cambio se aplica al momento, sin recargar.
 - **Por móvil**: la preferencia se guarda en `meta.language` (`readLanguage` / `saveLanguage`). No se exporta ni se fusiona, así que cada persona puede usar su idioma.
-- **Qué se traduce**: todos los textos de la interfaz, las etiquetas de los valores fijos (tipos, estados, subtipos, cambios de dieta…), los resúmenes para el veterinario y el fichero .ics. Las etiquetas cortas de los cambios de dieta también: Otra/Other, −, 3×, FD/ED.
+- **Qué se traduce**: todos los textos de la interfaz, las etiquetas de los valores fijos (tipos, estados, subtipos, cambios de dieta…), los resúmenes para el veterinario y el texto que se envía a Google Calendar. Las etiquetas cortas de los cambios de dieta también: Otra/Other, −, 3×, FD/ED.
 - **Qué no se traduce**: lo que escribe el usuario (nombres, notas, tipos personalizados). Los animales de serie se crean con nombres en español y se renombran en la ficha.
 - **Datos independientes del idioma**: la base de datos y los ficheros exportados guardan códigos (`vaccine`, `healing`…), nunca textos traducidos. Un fichero exportado en un idioma se importa igual en el otro.
 - **Formatos**: fechas, números e importes con `Intl` según el idioma (`es-ES` o `en-GB`; los importes siempre en euros).
@@ -192,7 +198,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 |---|---|
 | `pets` | Ficha, especie, paleta (`theme`), orden, `archived` y tomas al día |
 | `weights` | Registros de peso |
-| `reminders`, `completions` | Recordatorios y cada vez que se completan (fecha real y programada) |
+| `reminders`, `completions` | Recordatorios y cada vez que se completan (fecha real y programada; `skipped` si es una repetición saltada) |
 | `history` | Hitos médicos y tratamientos con periodo |
 | `dietVariants`, `variantFoods` | Variantes de dieta y su mezcla |
 | `dietSegments` | Qué se comió o se comerá, por tramos |
@@ -213,7 +219,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 |---|---|---|
 | 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y apariencia (sistema/claro/oscuro) con sus selectores en Ajustes, siembra de los animales de serie, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma y de modo claro/oscuro al momento |
 | 1 | Ficha (editar datos y foto), peso (individual y global) | Los 5 animales con sus datos, foto y pesos, con gráfico; la foto llega al otro móvil al importar |
-| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics | Completar con retraso desplaza la serie |
+| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, saltar una repetición, calendario, añadir a Google Calendar. Deslizar el botón de animal para cambiar de animal (§4) | Completar con retraso desplaza la serie |
 | 3 | Historial: entradas, tratamientos en curso, resúmenes corto y extendido | El resumen extendido muestra descripciones y últimas fechas |
 | 4 | Dieta: variantes, calendario, hoja de cambio, suplementos con pautas, coste total | Una excepción de N tomas vuelve sola a la variante anterior, y el coste total suma comida y suplementos |
 | 5 | Seguimientos: eventos y marcas en el cuerpo con siluetas, zoom y arrastre | Las marcas se ven en las 4 vistas con su color de estado |

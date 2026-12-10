@@ -2,12 +2,12 @@
 
 A mobile-first, offline web app (PWA) to keep the health record of the pets you live with: medical history, reminders, diet, health tracking and pet sitting. It syncs between two phones without any server, by exporting and importing a single JSON file.
 
-> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, default pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry), plus customisable pets (add, change species or colour, archive, delete) and a pet button in the bottom bar to switch pets or filter by pet. Next: Phase 2 (reminders).
+> **Status:** v1 in development. Done: Phase 0 (project, offline PWA, database, default pets, navigation, Spanish/English, light/dark mode, export / import / merge with undo) and Phase 1 (profile editing, photo, weights with chart and global entry), plus customisable pets (add, change species or colour, archive, delete) and a pet button in the bottom bar to switch pets (also by swiping) or filter by pet, and Phase 2 (reminders: list, calendar, mark as done with shifting, skip a repetition, undo, add to Google Calendar). Next: Phase 3 (medical history).
 
 ## Features (v1)
 
 - **Pets and weight**: starts with 3 cats and 2 dogs, which can be renamed, changed, archived or deleted, and new pets added. Profile with photo, weight chart, and a global form to weigh every pet at once.
-- **Reminders**: vaccines, antiparasitics, food purchases, check-ups and custom types, for one or several pets. When a reminder is completed late or early, the whole series shifts accordingly. List and calendar views, plus optional export to Google Calendar (.ics).
+- **Reminders**: vaccines, antiparasitics, food purchases, check-ups and custom types, for one or several pets. When a reminder is completed late or early, the whole series shifts accordingly; single repetitions can be skipped. List and calendar views, and each series can be added to Google Calendar.
 - **Medical history**: timeline with multi-day treatments (shown as *ongoing*), and short and extended summaries to share with a new vet.
 - **Diet**: food variants with their mix and cost, a calendar of what each pet ate or will eat (with exceptions such as smaller portions or easy-to-digest meals), supplements with dosage history, and the total cost per meal, day and month.
 - **Health tracking**: digestive and respiratory events, plus lumps and wounds marked on dog or cat body silhouettes (4 views), each with a log of notes and a colour-coded status.

@@ -1,16 +1,22 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
-  import { latestWeightsQuery, metaQuery, petsQuery, photosQuery, photoSrc } from '../lib/data';
+  import PetTag from '../lib/components/PetTag.svelte';
+  import { latestWeightsQuery, metaQuery, petsQuery, photosQuery, photoSrc, remindersQuery } from '../lib/data';
   import { backupWarningDays, formatAge, formatKg, formatLongDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
-  import { ageOn, type Pet } from '../lib/schema';
+  import { dueText } from '../lib/reminderText';
+  import { ageOn, dueInfo, reminderCards, type Pet } from '../lib/schema';
 
   const pets = petsQuery();
   const photos = photosQuery();
   const latest = latestWeightsQuery();
   const meta = metaQuery();
+  const reminders = remindersQuery();
+  const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
+  // Overdue and due within 7 days, for every pet (the overview is never filtered).
+  const soon = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)).filter((c) => dueInfo(c.nextDate).bucket !== 'later'));
   const warnDays = $derived($meta ? backupWarningDays($meta.lastExport, $meta.firstRun) : null);
 
   /** "Perro · 6 años · 24,6 kg": what is known of each pet at a glance. */
@@ -59,13 +65,30 @@
     </ul>
   {/if}
 
-  <a class="btn quick" href={href.weights}>{t('home.recordWeights')}</a>
-
   <h2 class="section">{t('home.upcoming')}</h2>
-  <div class="card">
-    <p class="muted">{t('home.upcomingSoon')}</p>
-    <p class="soon">{t('common.comingSoon')}</p>
-  </div>
+  {#if soon.length}
+    <ul class="list upcoming">
+      {#each soon as c (c.key)}
+        {@const days = dueInfo(c.nextDate).days}
+        <li>
+          <a class="what" href={href.reminderEdit(c.records[0].id)}>
+            <span class="name">{c.name}</span>
+            <span class="tags">
+              {#each c.petIds as id (id)}
+                {@const p = petMap.get(id)}
+                {#if p}<PetTag pet={p} />{/if}
+              {/each}
+            </span>
+          </a>
+          <span class="due" class:late={days < 0}>{dueText(days, t)}</span>
+          <a class="done" href={href.reminderDone(c.records[0].id)} aria-label={`${t('rem.markDone')}: ${c.name}`}><Icon name="check" size={20} /></a>
+        </li>
+      {/each}
+    </ul>
+  {:else if $reminders}
+    <p class="muted">{t('home.upcomingEmpty')}</p>
+  {/if}
+  <a class="link-row" href={href.reminders}>{t('home.allReminders')}<Icon name="chevron" size={16} /></a>
 </main>
 
 <style>
@@ -121,18 +144,53 @@
     color: var(--muted);
     display: flex;
   }
-  .quick {
-    margin-top: 12px;
-  }
-  .card p {
+  .upcoming {
     margin: 0;
+    padding: 0;
+    list-style: none;
   }
-  .soon {
-    margin-top: 8px !important;
-    font-size: 12px;
+  .upcoming li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 60px;
+    padding: 6px 6px 6px 14px;
+  }
+  .upcoming li + li {
+    border-top: 1px solid var(--border);
+  }
+  .upcoming .what {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .upcoming .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .due {
+    flex: none;
+    font-size: 13px;
     font-weight: 700;
+    text-align: right;
+  }
+  .due.late {
+    color: var(--danger);
+  }
+  .done {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     color: var(--accent);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    border: 1px solid var(--border);
   }
 </style>
