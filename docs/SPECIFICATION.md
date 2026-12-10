@@ -54,6 +54,7 @@ The schema already includes the cost and lab-test tables so no migration is need
   - **Reminders and Pet sitting**: it filters. Without a filter it reads "Filter"; with one, the screen takes the pet's colours and shows "Only <pet> ×". The filter is removed with that ×, with "Clear filter" or by choosing the same pet again. There is no "All" option: no pet selected means everything is shown.
   - **Forms and flows** (edit profile, new pet, weights, import): the button is disabled so unsaved changes are never lost.
   - **The pet travels with you**: visiting a pet sets it; coming to Reminders or Pet sitting from it arrives already filtered. Overview and Settings clear it. It lives for the session only (not stored, not exported).
+  - **Swipe** (phase 2): sliding the centre button left or right moves to the next or previous pet (Overview order, wrapping round) and does what choosing that pet in the picker would do. Only with two or more active pets; never on forms.
   - **Actions with a filter set always let you choose the pets**: the detail screen opens with the filtered pet selected and the others available (see §5.2 and §5.6).
 - **Per-pet theme**: on a pet's screens the background is pastel, the accent colour is the pet's own and the header shows its photo and name. In global views, each pet is identified by its colour and photo in tags and rows. Colour is never the only cue: the name is always shown too.
 
@@ -215,7 +216,7 @@ The full definition is in `schema.ts`. Table overview:
 |---|---|---|
 | 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) and appearance (system/light/dark) with their selectors in Settings, seeding of the default pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language and light/dark mode instantly |
 | 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
-| 2 | Reminders: form, list, filters, mark as done with shifting, calendar, .ics | Completing late shifts the series |
+| 2 | Reminders: form, list, filters, mark as done with shifting, calendar, .ics. Swipe the centre pet button to change pet (§4) | Completing late shifts the series |
 | 3 | History: entries, ongoing treatments, short and extended summaries | The extended summary shows descriptions and latest dates |
 | 4 | Diet: variants, calendar, change sheet, supplements with dosages, total cost | An N-meal exception reverts to the previous variant on its own, and the total cost adds food and supplements |
 | 5 | Health tracking: events and body marks with silhouettes, zoom and drag | Marks show on the 4 views with their status colour |

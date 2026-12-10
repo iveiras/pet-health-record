@@ -52,6 +52,7 @@ El esquema ya incluye las tablas de costes y analíticas, para no tener que migr
   - **Recordatorios y Cuidados**: filtra. Sin filtro dice «Filtrar»; con filtro, la pantalla toma los colores del animal y muestra «Solo <animal> ×». El filtro se quita con esa ×, con «Quitar filtro» o eligiendo otra vez el mismo animal. No hay opción «Todos»: sin animal elegido se ve todo.
   - **Formularios y flujos** (editar ficha, nuevo animal, pesos, importar): el botón se desactiva para no perder cambios sin guardar.
   - **El animal te acompaña**: al visitar un animal queda en contexto; al ir desde él a Recordatorios o Cuidados se llega ya filtrado. Vista general y Ajustes lo quitan. Solo dura la sesión (no se guarda ni se exporta).
+  - **Deslizar** (fase 2): al deslizar el botón central a izquierda o derecha se pasa al animal siguiente o anterior (orden de Vista general, en bucle) y se hace lo mismo que al elegirlo en el selector. Solo con dos o más animales activos; nunca en formularios.
   - **Las acciones con un filtro puesto siempre dejan elegir los animales**: el detalle se abre con el animal filtrado marcado y los demás disponibles (ver §5.2 y §5.6).
 - **Tema por animal**: en las pantallas de un animal, el fondo es pastel, el color de acento es el suyo y la cabecera muestra su foto y su nombre. En las vistas globales, cada animal se identifica con su color y su foto en etiquetas y filas. El color nunca es la única pista: siempre va acompañado del nombre.
 
@@ -213,7 +214,7 @@ La definición completa está en `schema.ts`. Resumen de tablas:
 |---|---|---|
 | 0 | Proyecto, PWA, Dexie, repositorio, temas, navegación, idiomas (es/en) y apariencia (sistema/claro/oscuro) con sus selectores en Ajustes, siembra de los animales de serie, exportar e importar con validación, fusión y copia previa, estructura de migraciones | Se exporta en un móvil, se importa en otro y una edición cruzada se fusiona bien, sin animales duplicados; la interfaz cambia de idioma y de modo claro/oscuro al momento |
 | 1 | Ficha (editar datos y foto), peso (individual y global) | Los 5 animales con sus datos, foto y pesos, con gráfico; la foto llega al otro móvil al importar |
-| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics | Completar con retraso desplaza la serie |
+| 2 | Recordatorios: formulario, lista, filtros, completar con desplazamiento, calendario, .ics. Deslizar el botón de animal para cambiar de animal (§4) | Completar con retraso desplaza la serie |
 | 3 | Historial: entradas, tratamientos en curso, resúmenes corto y extendido | El resumen extendido muestra descripciones y últimas fechas |
 | 4 | Dieta: variantes, calendario, hoja de cambio, suplementos con pautas, coste total | Una excepción de N tomas vuelve sola a la variante anterior, y el coste total suma comida y suplementos |
 | 5 | Seguimientos: eventos y marcas en el cuerpo con siluetas, zoom y arrastre | Las marcas se ven en las 4 vistas con su color de estado |
