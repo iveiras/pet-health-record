@@ -2,35 +2,26 @@
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import PetTag from '../lib/components/PetTag.svelte';
-  import { latestWeightsQuery, metaQuery, petsQuery, photosQuery, photoSrc, remindersQuery } from '../lib/data';
-  import { backupWarningDays, formatAge, formatKg, formatLongDate } from '../lib/format';
+  import { metaQuery, petsQuery, photosQuery, photoSrc, remindersQuery } from '../lib/data';
+  import { backupWarningDays, formatLongDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
   import { dueText } from '../lib/reminderText';
-  import { ageOn, dueInfo, reminderCards, type Pet } from '../lib/schema';
+  import { dueInfo, pendingDates, reminderCards } from '../lib/schema';
 
   const pets = petsQuery();
   const photos = photosQuery();
-  const latest = latestWeightsQuery();
   const meta = metaQuery();
   const reminders = remindersQuery();
   const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
   // Overdue and due within 7 days, for every pet (the overview is never filtered).
   const soon = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)).filter((c) => dueInfo(c.nextDate).bucket !== 'later'));
   const warnDays = $derived($meta ? backupWarningDays($meta.lastExport, $meta.firstRun) : null);
-
-  /** "Perro · 6 años · 24,6 kg": what is known of each pet at a glance. */
-  function line(p: Pet) {
-    const age = ageOn(p.birthDate);
-    const last = $latest?.get(p.id);
-    return [
-      t(p.species === 'cat' ? 'species.cat' : 'species.dog'),
-      age ? formatAge(age, t) : null,
-      last ? t('weight.kgValue', { kg: formatKg(last.kg, locale()) }) : null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  }
+  // Fixed dates gone by unmarked: "2 sin marcar" instead of how late the first one is.
+  const dueLabel = (c: (typeof soon)[number], days: number) => {
+    const n = days < 0 ? pendingDates(c).length : 0;
+    return n > 1 ? t('due.unmarked', { n }) : dueText(days, t);
+  };
 </script>
 
 <main class="page">
@@ -44,26 +35,25 @@
     </div>
   {/if}
 
-  <div class="section-row">
-    <h2 class="section">{t('home.myPets')}</h2>
-    <a class="add" href={href.petNew} aria-label={t('pet.addLabel')}><Icon name="plus" size={18} />{t('pet.add')}</a>
-  </div>
-  {#if $pets?.length}
-    <ul class="list pets">
-      {#each $pets as pet (pet.id)}
-        <li>
-          <a href={href.pet(pet.id)}>
-            <PetAvatar {pet} photo={photoSrc($photos?.get(pet.id))} size={44} />
-            <span class="who">
-              <span class="name">{pet.name}</span>
-              <span class="sub">{line(pet)}</span>
-            </span>
-            <span class="chev"><Icon name="chevron" size={18} /></span>
-          </a>
-        </li>
-      {/each}
-    </ul>
-  {/if}
+  <!-- Each pet's photo and name, large: the way into its profile. -->
+  <ul class="pets" aria-label={t('home.myPets')}>
+    {#each $pets ?? [] as pet (pet.id)}
+      <li>
+        <a href={href.pet(pet.id)}>
+          <PetAvatar {pet} photo={photoSrc($photos?.get(pet.id))} size={100} square />
+          <span class="name">{pet.name}</span>
+        </a>
+      </li>
+    {/each}
+    {#if $pets}
+      <li>
+        <a class="add" href={href.petNew} aria-label={t('pet.addLabel')}>
+          <span class="add-box"><Icon name="plus" size={30} /></span>
+          <span class="name">{t('pet.add')}</span>
+        </a>
+      </li>
+    {/if}
+  </ul>
 
   <h2 class="section">{t('home.upcoming')}</h2>
   {#if soon.length}
@@ -80,7 +70,7 @@
               {/each}
             </span>
           </a>
-          <span class="due" class:late={days < 0}>{dueText(days, t)}</span>
+          <span class="due" class:late={days < 0}>{dueLabel(c, days)}</span>
           <a class="done" href={href.reminderDone(c.records[0].id)} aria-label={`${t('rem.markDone')}: ${c.name}`}><Icon name="check" size={20} /></a>
         </li>
       {/each}
@@ -92,57 +82,56 @@
 </main>
 
 <style>
-  .section-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .add {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 44px;
-    color: var(--accent);
-    font-weight: 600;
-    font-size: 14px;
-    text-decoration: none;
-  }
   .pets {
-    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 8px;
+    margin: 4px 0 8px;
     padding: 0;
     list-style: none;
   }
-  .pets li + li {
-    border-top: 1px solid var(--border);
-  }
   .pets a {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 12px;
-    min-height: 64px;
-    padding: 0 14px;
+    gap: 8px;
     color: var(--ink);
     text-decoration: none;
   }
-  .who {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .name {
+  .pets .name {
+    max-width: 100%;
     font-weight: 700;
-  }
-  .sub {
-    font-size: 13px;
-    color: var(--muted);
+    font-size: 16px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .chev {
+  .add {
     color: var(--muted);
+  }
+  .pets .add .name {
+    font-weight: 600;
+    font-size: 15px;
+  }
+  .add-box {
+    width: 100px;
+    height: 100px;
+    border-radius: 28%;
+    border: 2px dashed var(--muted);
     display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* Narrow phones: the tiles shrink with their column. */
+  @media (max-width: 359px) {
+    .pets :global(.avatar),
+    .add-box {
+      width: 84px !important;
+      height: 84px !important;
+    }
+  }
+  .upcoming .name {
+    font-weight: 700;
   }
   .upcoming {
     margin: 0;

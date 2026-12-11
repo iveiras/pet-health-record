@@ -2,19 +2,29 @@
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import PetTag from '../lib/components/PetTag.svelte';
-  import { completeReminders, petsQuery, photosQuery, photoSrc, remindersQuery, skipReminders } from '../lib/data';
+  import {
+    completeFixedReminders,
+    completeReminders,
+    petsQuery,
+    photosQuery,
+    photoSrc,
+    reminderTypeNamesQuery,
+    remindersQuery,
+    skipReminders,
+  } from '../lib/data';
   import { formatDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { contextPet } from '../lib/petContext.svelte';
-  import { delayText, repeatText, typeLabel } from '../lib/reminderText';
+  import { delayText, reminderSummary } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
-  import { addInterval, daysBetween, reminderCards, today, type ReminderCard } from '../lib/schema';
+  import { daysBetween, isFixed, nextDateAfter, pendingDates, reminderCards, today, type ReminderCard } from '../lib/schema';
 
   let { reminderId }: { reminderId: string } = $props();
 
   const reminders = remindersQuery();
   const pets = petsQuery();
   const photos = photosQuery();
+  const typeNames = reminderTypeNamesQuery();
   const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
   const loaded = $derived(!!$reminders && !!$pets);
 
@@ -26,6 +36,9 @@
   let note = $state('');
   // Done, or skip this repetition (repeating reminders only): the series then keeps its rhythm.
   let skip = $state(false);
+  // Fixed dates: the pending dates, all ticked to begin with.
+  let dates = $state<string[]>([]);
+  let ticked = $state<string[]>([]);
   $effect(() => {
     if (card || !loaded) return;
     const c = reminderCards($reminders!, $pets!.map((p) => p.id)).find((x) => x.records.some((r) => r.id === reminderId));
@@ -35,15 +48,43 @@
     const ctx = contextPet();
     fromFilter = ctx && c.petIds.includes(ctx) && c.petIds.length > 1 ? ctx : null;
     picked = fromFilter ? [fromFilter] : [...c.petIds];
+    dates = isFixed(c.schedule) ? pendingDates(c) : [];
+    ticked = [...dates];
   });
+  const fixed = $derived(!!card && isFixed(card.schedule));
 
   const toggle = (id: string) => (picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const fmt = (d: string) => formatDate(d, locale());
   const dateOk = $derived(/^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today());
   const delay = $derived(card && dateOk ? daysBetween(card.nextDate, date) : 0);
-  const next = $derived(card?.repeat && dateOk ? addInterval(date, card.repeat.every, card.repeat.unit) : null);
-  const planned = $derived(card?.repeat ? addInterval(card.nextDate, card.repeat.every, card.repeat.unit) : null);
-  const ready = $derived(!!picked.length && (skip || dateOk));
+  const next = $derived(card && dateOk ? nextDateAfter(card, card.nextDate, date) : null);
+  const planned = $derived(card ? nextDateAfter(card, card.nextDate, null) : null);
+  // Fixed dates: unticked dates before the last ticked one end up skipped; later ones stay pending.
+  const lastTicked = $derived([...ticked].sort().at(-1) ?? null);
+  const fixedNext = $derived(card && lastTicked ? nextDateAfter(card, lastTicked, null) : null);
+  const counts = $derived.by(() => {
+    const upTo = lastTicked ? dates.filter((d) => d <= lastTicked).length : 0;
+    const done = skip ? 0 : ticked.length;
+    return { done, skipped: upTo - done };
+  });
+  const confirmFixed = $derived(
+    t('done.confirmList', {
+      list: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(
+        [
+          counts.done ? (counts.done === 1 ? t('done.nDone1') : t('done.nDone', { n: counts.done })) : '',
+          counts.skipped ? (counts.skipped === 1 ? t('done.nSkipped1') : t('done.nSkipped', { n: counts.skipped })) : '',
+        ].filter(Boolean),
+      ),
+    }),
+  );
+  const dateStatus = (d: string) =>
+    ticked.includes(d)
+      ? t(skip ? 'done.dateSkipped' : 'done.dateDone')
+      : lastTicked && d < lastTicked
+        ? t('done.willSkip')
+        : t('done.stillPendingDate');
+  const tick = (d: string) => (ticked = ticked.includes(d) ? ticked.filter((x) => x !== d) : [...ticked, d]);
+  const ready = $derived(!!picked.length && (fixed ? !!ticked.length : skip || dateOk));
 
   let submitted = $state(false);
   let saving = $state(false);
@@ -55,7 +96,8 @@
     saving = true;
     saveError = false;
     try {
-      if (skip) await skipReminders(card, picked, note);
+      if (fixed) await completeFixedReminders(card, picked, ticked, skip, note);
+      else if (skip) await skipReminders(card, picked, note);
       else await completeReminders(card, picked, date, note);
       back(href.reminders);
     } catch {
@@ -75,7 +117,7 @@
     <h1>{t(skip ? 'done.modeSkip' : 'rem.markDone')}</h1>
     <div class="card summary">
       <h2>{card.name}</h2>
-      <div class="sub">{typeLabel(card, t)} · {repeatText(card.repeat, t)}</div>
+      <div class="sub">{reminderSummary(card, t, locale(), $typeNames ?? new Map())}</div>
       <div class="tags">
         {#each card.petIds as id (id)}
           {@const p = petMap.get(id)}
@@ -85,7 +127,7 @@
     </div>
 
     <form onsubmit={onConfirm} novalidate>
-      {#if card.repeat}
+      {#if card.schedule.kind !== 'once'}
         <div class="seg mode" role="group" aria-label={t('done.mode')}>
           <button type="button" aria-pressed={!skip} onclick={() => (skip = false)}>{t('done.modeDone')}</button>
           <button type="button" aria-pressed={skip} onclick={() => (skip = true)}>{t('done.modeSkip')}</button>
@@ -105,7 +147,9 @@
                 <PetAvatar pet={p} photo={photoSrc($photos?.get(id))} size={36} />
                 <span>
                   <span class="name">{p.name}</span>
-                  <span class="sub">{picked.includes(id) ? t('done.scheduled', { date: fmt(card.nextDate) }) : t('done.stillPending', { date: fmt(card.nextDate) })}</span>
+                  {#if !fixed}
+                    <span class="sub">{picked.includes(id) ? t('done.scheduled', { date: fmt(card.nextDate) }) : t('done.stillPending', { date: fmt(card.nextDate) })}</span>
+                  {/if}
                 </span>
               </label>
             {/if}
@@ -114,8 +158,28 @@
         {#if submitted && !picked.length}<p class="msg-error">{t('done.petsRequired')}</p>{/if}
       {/if}
 
-      {#if skip && planned}
-        <div class="card shift date" role="status">{t('done.skipNext', { date: fmt(card.nextDate), next: fmt(planned) })}</div>
+      {#if fixed}
+        <h2 class="section">{t('done.pendingDates')}</h2>
+        <div class="list checks">
+          {#each dates as d (d)}
+            <label class="check">
+              <input type="checkbox" checked={ticked.includes(d)} onchange={() => tick(d)} />
+              <span>
+                <span class="name">{formatDate(d, locale(), { weekday: 'long', day: 'numeric', month: 'short' })}</span>
+                <span class="sub">{dateStatus(d)}</span>
+              </span>
+            </label>
+          {/each}
+        </div>
+        {#if !ticked.length}
+          <p class="msg-error">{t('done.datesRequired')}</p>
+        {:else}
+          <div class="card shift date" role="status">{fixedNext ? t('done.fixedNext', { date: fmt(fixedNext) }) : t('done.seriesEnds')}</div>
+        {/if}
+      {:else if skip}
+        <div class="card shift date" role="status">
+          {planned ? t('done.skipNext', { date: fmt(card.nextDate), next: fmt(planned) }) : t('done.skipEnds', { date: fmt(card.nextDate) })}
+        </div>
       {:else}
       <label class="field date">
         <span>{t('done.date')}</span>
@@ -129,7 +193,7 @@
           {#if next}
             <div>{next !== planned && planned ? t('done.nextShifted', { date: fmt(next), planned: fmt(planned) }) : t('done.next', { date: fmt(next) })}</div>
           {:else}
-            <div>{t('done.onceEnds')}</div>
+            <div>{card.schedule.kind === 'once' ? t('done.onceEnds') : t('done.seriesEnds')}</div>
           {/if}
         </div>
       {/if}
@@ -142,7 +206,9 @@
 
       <div class="form-actions">
         <button type="submit" class="btn primary" disabled={saving || !ready}>
-          {#if skip}
+          {#if fixed}
+            {confirmFixed}
+          {:else if skip}
             {picked.length === 1 ? t('done.skipConfirm1') : t('done.skipConfirmN', { n: picked.length })}
           {:else}
             {picked.length === 1 ? t('done.confirm1') : t('done.confirmN', { n: picked.length })}

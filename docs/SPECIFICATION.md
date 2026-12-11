@@ -48,12 +48,12 @@ The schema already includes the cost and lab-test tables so no migration is need
 
 ## 4. Navigation and design
 
-- **Bottom bar**: Overview · Reminders · **pet button** · Pet sitting · Settings. The centre button is raised and always shows the pet in context, or none (a paw, "Pets"). Tapping it opens a plain picker: the active pets and, when a filter is set, "Clear filter"; nothing else. What choosing a pet does depends on the screen:
-  - **Overview and Settings**: no pet is shown; the chosen pet's profile opens.
+- **Bottom bar**: Overview · Reminders · **pet button** · Pet sitting · Settings. While a pet is in context, the first tab becomes that pet's **Profile** (ID-card icon, in the pet's colour); without one it is the **Overview**. The centre button is raised and always shows the pet in context, or none (a paw, "Pets"). Tapping it opens a plain picker: the active pets and, when a pet is shown, "Clear filter"; nothing else. "Clear filter" removes the pet in context: on reminders and sittings the list shows everything again, on a pet's screens it goes back to the Overview, and in Settings the first tab is the Overview again. What choosing a pet does depends on the screen:
+  - **Overview and Settings**: the chosen pet's profile opens (the Overview never has a pet; Settings shows the one in context).
   - **A pet's screens** (profile, weight, and later history, diet…): shows that pet and is the active tab. Choosing another pet stays in the same section (weight → weight) and replaces the screen instead of piling up history, so the screen's own back link goes up to its parent.
   - **Reminders and Pet sitting**: it filters. Without a filter it reads "Filter"; with one, the screen takes the pet's colours and shows "Only <pet> ×". The filter is removed with that ×, with "Clear filter" or by choosing the same pet again. There is no "All" option: no pet selected means everything is shown.
   - **Forms and flows** (edit profile, new pet, weights, import): the button is disabled so unsaved changes are never lost.
-  - **The pet travels with you**: visiting a pet sets it; coming to Reminders or Pet sitting from it arrives already filtered. Overview and Settings clear it. It lives for the session only (not stored, not exported).
+  - **The pet travels with you**: visiting a pet sets it; coming to Reminders or Pet sitting from it arrives already filtered, and the first tab leads back to its profile. Only the Overview (or "Clear filter") clears it. It lives for the session only (not stored, not exported).
   - **Swipe**: sliding the centre button left or right moves to the next or previous pet (Overview order, wrapping round) and does what choosing that pet in the picker would do. Only with two or more active pets; never on forms.
   - **Actions with a filter set always let you choose the pets**: the detail screen opens with the filtered pet selected and the others available (see §5.2 and §5.6).
 - **Per-pet theme**: on a pet's screens the background is pastel, the accent colour is the pet's own and the header shows its photo and name. In global views, each pet is identified by its colour and photo in tags and rows. Colour is never the only cue: the name is always shown too.
@@ -78,7 +78,8 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 ## 5. Modules and business rules
 
 ### 5.1 Overview, profiles and weight
-- **Overview** (formerly Home): the active pets as a list (avatar, name, species, age and last weight) with an "Add" link, the reminders of the next 7 days (§5.2) and, from phase 5, open health tracking items.
+- **Overview** (formerly Home): the active pets as a grid of three columns, each with its photo (or species silhouette) large and its name, nothing else, plus an "Add" tile; then the reminders of the next 7 days (§5.2) and, from phase 5, open health tracking items.
+- **Profile** back link: "Overview" (top left), which also clears the pet in context.
 - **Profile**: species and age (computed from the birth date: "6 years", "1 year and 3 months", "8 months"), current weight with the change since the previous record and a sparkline of the last 6 months, the details, and links to history, reminders, health tracking, diet and, in v2, lab tests and costs.
 - **Edit profile**: name (required), species (cat or dog), breed, sex, neutered, birth date (not in the future), microchip, allergies, chronic medication and colour palette. Saving returns to the previous screen.
 - **Add a pet** ("Add" on the Overview): the same form, with species and sex required and no default, and the first palette no active pet uses already selected. It is added at the end of the list and its profile opens (going back lands on the Overview). The photo is added afterwards from "Edit profile".
@@ -91,21 +92,28 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 - Weights accept a comma or a dot ("4,5" or "4.5"), up to 2 decimals and at most 200 kg. Non-blocking warnings: weight outside 0.2–120 kg, or a second weight for the same pet on the same day.
 
 ### 5.2 Reminders
-- **Fields**: name, type, pets, next date, repetition (every N days, weeks, months or years, or "once only") and notes.
+- **Fields**: name, type, pets, repetition, start date, optional end date, optional time of day and notes.
+- **Repetition** (`schedule`), three kinds:
+  - **Once**: a single date (the "start date" is that date; no end).
+  - **Every so often** (`interval`): every N days, weeks, months or years, **counted from when it is done** (see "Mark as done").
+  - **Fixed dates**: weekly (one or more weekdays), monthly (day N of each month; months without that day use their last one) or yearly (a day and month; 29 February falls on the 28th in other years). There is no "every N weeks/months/years" for fixed dates. **The dates never move**: one that is not marked stays pending and does not delay the next ones.
+- **Start and end**: the series starts on the start date (fixed dates: on the first matching date from then, shown as "First date: …") and, with an end date, has no dates after it; without one it repeats forever. When the last date is done or skipped, the series ends and leaves the list. Once something has been done, the start is history: the edit form shows "Started on …" and "Next: … · Change" instead.
+- **Time of day** (optional, per series): "All day" by default, or "At a time" with a time. Cards are sorted by date and then time, and the time is shown with the repetition ("Medication · Monday and Wednesday · 09:00").
 - **Several pets**: one record is created per pet, linked by `groupId`, so each pet has its own "done" state.
 - **Cards**: the list shows one card per group and next date. The pets of a group start on one card and split into several when they are done on different days (e.g. Perro 1 vaccinated today, Perro 2 still pending). Reminders of archived pets are not shown.
-- **Editing a card**: name, type, repeat and notes apply to every pet of the group (the form says so when some of them are on another date); the next date applies to the card's pets only. Ticking a pet adds it to the group with the card's date (a pet of the group on another date moves to this one); unticking removes it.
-- **Types**: vaccine, antiparasitic, food, faecal test, check-up, lab test and "Other…". With "Other…" the user types the type name (the ones already used are offered), which then appears in the filters.
+- **Editing a card**: everything but the next date (name, type, repetition, start, end, time and notes) applies to every pet of the group; when the repetition becomes fixed dates, the other cards of the group move to their first matching date, and a card whose next date is after a new end date finishes (the form says so when some of them are on another date); the next date applies to the card's pets only. Ticking a pet adds it to the group with the card's date (a pet of the group on another date moves to this one); unticking removes it.
+- **Types**: vaccine, antiparasitic, food, faecal test, check-up, lab test and **the user's own types** ("Collar", "Medication"…), kept in the `reminderTypes` table and offered as one more type in the form and the filters. "+ New type" adds one (if the name already exists, in any case, that one is used; it is created when the reminder is saved). With an own type selected, "Rename «…»" changes its name everywhere at once (no two live types share a name) and, if no reminder uses it, offers "Delete type". Reminders point to the type by id (`type: 'other'` + `customTypeId`); a deleted type keeps its name for the reminders that still show it.
 - **Filters**: by pet (with the centre pet button of the bottom bar, §4) and by type, with chips for the types in use only.
-- **List**: sections Overdue, This week (due within 7 days) and Later, ordered by date. Each card has "Mark as done" and "Edit".
-- **Mark as done** (own screen): the pets to apply it to, the actual date (not after today), an optional note, and what it means: delay or advance and the next date ("Next: 10 Dec 2027, instead of 2 Dec 2027"). It is stored together with the scheduled date. **The next date is the actual date plus the interval**, so being N days late (or early) shifts the whole series by N days (`completeReminder`). A non-repeating reminder becomes inactive and leaves the list. All pets of the card come ticked, except when the list is filtered by a pet: then only that pet is ticked and the rest stay pending unless ticked.
-- **Skip this time** (repeating reminders only, same screen): a repetition that will not be done (e.g. the winter antiparasitic collar) is skipped for the chosen pets. No date is asked; **the series keeps its rhythm**: the next date is the scheduled date plus the interval ("The one on 1 Dec is skipped. Next: 1 Apr 2027"). It is stored as a completion with `skipped`. Skips are decided when the repetition comes due, not planned ahead, because later delays would move a pre-marked date.
+- **List**: sections Overdue, This week (due within 7 days) and Later, ordered by date and time. Each card shows the type and repetition ("Comida · day 15 of every month"), the end date when there is one ("Until 28 Feb 2027"), and "Mark as done" and "Edit". A fixed-date series with several dates gone by unmarked says "N not marked".
+- **Mark as done** (own screen), once and every-so-often series: the pets to apply it to, the actual date (not after today), an optional note, and what it means: delay or advance and the next date ("Next: 10 Dec 2027, instead of 2 Dec 2027"). It is stored together with the scheduled date. **The next date is the actual date plus the interval**, so being N days late (or early) shifts the whole series by N days (`completeReminder`). A non-repeating reminder becomes inactive and leaves the list. All pets of the card come ticked, except when the list is filtered by a pet: then only that pet is ticked and the rest stay pending unless ticked.
+- **Mark as done, fixed dates**: no date is asked. The screen lists the **pending dates** (the next one and every later one up to today), all ticked; the user unticks those not done. **Marking a date makes the earlier pending ones skipped; later unmarked ones stay pending** (labels: "Done", "Not ticked: it will be skipped", "Not ticked: still pending"). The series continues after the last ticked date ("Next: 14 Dec. Dates are fixed: they do not move"), and the button says what will be stored ("Confirm: 1 done and 1 skipped"). In "Skip this time" mode the ticked dates are stored as skipped. Each date is stored as a completion of its own on that date (`completeFixed`); the next date can also be marked early.
+- **Skip this time** (every-so-often series, same screen): a repetition that will not be done (e.g. the winter antiparasitic collar) is skipped for the chosen pets. No date is asked; **the series keeps its rhythm**: the next date is the scheduled date plus the interval ("The one on 1 Dec is skipped. Next: 1 Apr 2027"). It is stored as a completion with `skipped`. Skips are decided when the repetition comes due, not planned ahead, because later delays would move a pre-marked date.
 - **Past completions** are listed in the edit form, one line per day with its pets and how it went (on time, N days late or early, or skipped, shown with the scheduled date). The latest one of each pet can be **undone**: it is deleted and the reminder goes back to its previous date. Skips do not count as "last done" in the extended history.
 - **Delete** (in the edit form, with confirmation): deletes the card's pets' reminders and their completions.
-- **Calendar**: monthly grid (Monday first) with a dot in each pet's colour on every date, including the **expected repeats**; tapping a day lists its reminders. Arrows change month and "Today" goes back.
-- **Add to Google Calendar** (edit form, one series at a time): a Google Calendar "add event" link (`calendar/render?action=TEMPLATE`) that on Android opens the Google Calendar app's editor filled in: title with the pets, all-day event on the next date, type, repeat and notes in the description, and the repeat as `recur=RRULE:…`. A web app cannot open the phone's calendar editor directly (Chrome only launches apps that accept links from the browser). The event is a copy: later delays or skips in the app do not reach it (a skip there is "delete this event only"). It will be replaced by native calendar access in the APK (v3).
+- **Calendar**: monthly grid (Monday first) with a dot in each pet's colour on every date, including the **expected repeats** (marked "Expected repeat" for every-so-often series, which move when done late; fixed dates are certain) and up to the end date; tapping a day lists its reminders. Arrows change month and "Today" goes back.
+- **Add to Google Calendar** (edit form, one series at a time): a Google Calendar "add event" link (`calendar/render?action=TEMPLATE`) that on Android opens the Google Calendar app's editor filled in: title with the pets, an all-day event on the next date (or, with a time, a 30-minute event at that time in the phone's time zone, `ctz`), type, repetition and notes in the description, and the repetition as `recur=RRULE:…` (`FREQ=WEEKLY;BYDAY=MO,WE`, `FREQ=MONTHLY;BYMONTHDAY=15`, days 29–31 as `BYMONTHDAY=28,…,31;BYSETPOS=-1`, `FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1`, plus `UNTIL` with an end date). A web app cannot open the phone's calendar editor directly (Chrome only launches apps that accept links from the browser). The event is a copy: later delays or skips in the app do not reach it (a skip there is "delete this event only"). It will be replaced by native calendar access in the APK (v3).
 - **Form**: the same form creates and edits. A new reminder starts with the filtered pet ticked when there is a filter; other pets can be added.
-- **Overview**: "Next 7 days" lists the overdue reminders and those due within 7 days, each with a button to mark it as done, and a link to all reminders. The pet profile has a Reminders tile with its overdue count or next date, which opens Reminders filtered by that pet.
+- **Overview**: "Next 7 days" lists the overdue reminders and those due within 7 days ("N not marked" for fixed dates), each with a button to mark it as done, and a link to all reminders. The pet profile has a Reminders tile with its overdue count or next date, which opens Reminders filtered by that pet.
 
 ### 5.3 Medical history
 - **Entry**: date, type (consultation, diagnosis, treatment, vaccine, test, surgery or other), title, description, clinic and whether it is relevant.
@@ -189,7 +197,8 @@ Everything recorded in v1 must be recoverable in v2 and v3. Rules:
 - **Any other change** (renaming, changing the type of a field or making it required, splitting a table…) bumps `SCHEMA_VERSION` and adds a step to `MIGRATIONS` that converts version n into n+1. **Steps are never removed**: a v1 file is migrated by chaining steps up to the current version.
 - **The local database** follows the same logic with Dexie versions (`db.version(n).upgrade(...)`), so updating the app never loses stored data.
 - **Field names and enum values are never reused** with a different meaning. Record and pet ids are always preserved.
-- **Compatibility tests**: when each version is closed, a real exported file is kept as a sample (`samples/v1.json`, `v2.json`…). Automated tests check that all of them import and validate in the current version.
+- **Compatibility tests**: before each schema change, a real exported file of the previous schema is kept as a sample (`samples/schema-1.json`…). Automated tests check that all of them import and validate in the current version, and that the phone's own database upgrades to the same records.
+- **Schema 2** (phase 2 adjustments): reminders' `repeat` becomes `schedule` (none → once; every N → interval), with `startDate` (the earliest date known in the group: its next dates and completions), `endDate: null` and `time: null`; the text `customType` becomes a record in `reminderTypes`, referenced by `customTypeId`. So that both phones migrate to **exactly the same records** (and merging them changes nothing), each type's id is derived from its name (a UUID v8 from a hash of the lower-case name) and its dates are a fixed 2020-01-01; reminders keep their `updatedAt`. Both phones must be updated before syncing again; files exported before the update still import.
 - **Merging across versions**: both phones must run the same app version to merge. If not, the app asks to update the one that is behind.
 
 ## 6. Data model
@@ -200,7 +209,8 @@ The full definition is in `schema.ts`. Table overview:
 |---|---|
 | `pets` | Profile, species, palette (`theme`), order, `archived` and meals per day |
 | `weights` | Weight records |
-| `reminders`, `completions` | Reminders and each completion (actual and scheduled date; `skipped` for a skipped repetition) |
+| `reminders`, `completions` | Reminders (schedule, start, end, time) and each completion (actual and scheduled date; `skipped` for a skipped repetition) |
+| `reminderTypes` | The user's own reminder types (name) |
 | `history` | Medical milestones and treatments with a period |
 | `dietVariants`, `variantFoods` | Diet variants and their food mix |
 | `dietSegments` | What was or will be eaten, as segments |
@@ -221,13 +231,13 @@ The full definition is in `schema.ts`. Table overview:
 |---|---|---|
 | 0 | Project, PWA, Dexie, repository, themes, navigation, languages (es/en) and appearance (system/light/dark) with their selectors in Settings, seeding of the default pets, export and import with validation, merge and prior backup, migration structure | A file exported on one phone imports on the other and a cross edit merges correctly, with no duplicated pets; the interface switches language and light/dark mode instantly |
 | 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
-| 2 | Reminders: form, list, filters, mark as done with shifting, skip a repetition, calendar, add to Google Calendar. Swipe the centre pet button to change pet (§4) | Completing late shifts the series |
+| 2 | Reminders: form, list, filters, mark as done with shifting, skip a repetition, calendar, add to Google Calendar. Swipe the centre pet button to change pet (§4). Adjustments: fixed-date series, start and end dates, time of day, own types (schema 2); Overview with large photos; first tab "Profile" | Completing late shifts the series; a missed fixed date does not |
 | 3 | History: entries, ongoing treatments, short and extended summaries | The extended summary shows descriptions and latest dates |
 | 4 | Diet: variants, calendar, change sheet, supplements with dosages, total cost | An N-meal exception reverts to the previous variant on its own, and the total cost adds food and supplements |
 | 5 | Health tracking: events and body marks with silhouettes, zoom and drag | Marks show on the 4 views with their status colour |
 | 6 | Pet sitting | Instructions can be copied to send them |
 
-Each phase adds its texts in both languages. At the end of each phase: export a backup and test on the phone with the installed PWA. When v1 is closed, keep `samples/v1.json` (see §5.10).
+Each phase adds its texts in both languages. At the end of each phase: export a backup and test on the phone with the installed PWA. Before any schema change, keep a real export of the current schema in `samples/` (see §5.10).
 
 ## 8. Next versions
 
@@ -252,7 +262,8 @@ Each phase adds its texts in both languages. At the end of each phase: export a 
 - English project name: "Pet Health Record"; repository `pet-health-record`. The repository's reference documentation is in English.
 - No alternation percentages: the calendar decides what is eaten.
 - Wound treatment is free text; its progress is followed with notes.
-- Reminders have no "advance notice" or calculation mode: the next date always counts from the actual date.
+- Reminders have no "advance notice". Every-so-often series count from the actual date; fixed-date series (weekdays, day of the month, day of the year) never move, with no "every N" for them. A time of day is optional.
+- Own reminder types are records (renamable), not free text.
 - No severity in digestive events and no custom tracking types.
 - No active/resolved status in the history: active problems come from open tracking items and marks.
 - One insurance policy per pet.

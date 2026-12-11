@@ -1,5 +1,5 @@
 <script lang="ts">
-  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x' | 'more' | 'scale';
+  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x' | 'more' | 'scale' | 'idcard';
   let { name, size = 24 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -51,6 +51,8 @@
     <rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8.5 10a3.5 3.5 0 0 1 7 0M12 10l1.6-1.8" />
   {:else if name === 'x'}
     <path d="M6 6l12 12M18 6L6 18" />
+  {:else if name === 'idcard'}
+    <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="11" r="2.5" /><path d="M5.5 16.5c.8-1.6 2-2.5 3.5-2.5s2.7.9 3.5 2.5M14 10h4M14 13.5h3" />
   {:else if name === 'clock'}
     <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
   {/if}

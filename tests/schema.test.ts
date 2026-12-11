@@ -33,8 +33,9 @@ describe('dates and reminders', () => {
   });
   it('shifts the series by the delay', () => {
     const r: S.Reminder = {
-      ...R(), petId: pet.id, groupId: null, type: 'vaccine', customType: '', name: 'Annual vaccine', notes: '',
-      nextDate: '2026-11-28', repeat: { every: 1, unit: 'years' }, active: true,
+      ...R(), petId: pet.id, groupId: null, type: 'vaccine', customTypeId: null, name: 'Annual vaccine', notes: '',
+      schedule: { kind: 'interval', every: 1, unit: 'years' }, startDate: '2026-11-28', endDate: null, time: null,
+      nextDate: '2026-11-28', active: true,
     };
     const c = S.completeReminder(r, '2026-12-05');
     expect(c.delayDays).toBe(7);

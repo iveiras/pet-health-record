@@ -45,7 +45,7 @@
 
 <main class="page">
   <div class="topbar">
-    <a class="back" href={href.home}><Icon name="back" size={20} />{t('common.back')}</a>
+    <a class="back" href={href.home}><Icon name="back" size={20} />{t('nav.home')}</a>
     {#if $pet}
       <a class="btn small" href={href.petEdit(id)}><Icon name="edit" size={18} />{t('common.edit')}</a>
     {/if}

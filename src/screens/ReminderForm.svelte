@@ -2,21 +2,37 @@
   import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import PetToggles from '../lib/components/PetToggles.svelte';
-  import { completionsQuery, deleteReminderCard, petsQuery, remindersQuery, saveReminder, undoCompletions } from '../lib/data';
+  import {
+    completionsQuery,
+    deleteReminderCard,
+    deleteReminderType,
+    petsQuery,
+    reminderTypeNamesQuery,
+    reminderTypesQuery,
+    remindersQuery,
+    renameReminderType,
+    saveReminder,
+    undoCompletions,
+  } from '../lib/data';
   import { formatDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { contextPet } from '../lib/petContext.svelte';
   import { googleCalendarUrl } from '../lib/gcal';
-  import { delayText, petNames, repeatText, typeLabel } from '../lib/reminderText';
+  import { delayText, monthName, petNames, reminderSummary, weekdayName } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
   import {
     completionHistory,
+    firstDate,
+    firstOnOrAfter,
+    INTERVAL_UNITS,
+    isFixed,
     REMINDER_TYPES,
     reminderCards,
     today,
     type CompletionEntry,
     type ReminderType,
+    type Schedule,
   } from '../lib/schema';
 
   /** `null` creates a reminder; otherwise any record id of the card being edited. */
@@ -25,30 +41,50 @@
   const reminders = remindersQuery();
   const completions = completionsQuery();
   const pets = petsQuery();
+  const userTypes = reminderTypesQuery();
+  const typeNames = reminderTypeNamesQuery();
   const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
-  const loaded = $derived(!!$reminders && !!$pets);
+  const loaded = $derived(!!$reminders && !!$pets && !!$userTypes);
   const card = $derived(
     reminderId && loaded ? reminderCards($reminders!, $pets!.map((p) => p.id)).find((c) => c.records.some((r) => r.id === reminderId)) : undefined,
   );
   const group = $derived(card ? ($reminders ?? []).filter((r) => (r.groupId ?? r.id) === card.groupKey) : []);
   const elsewhere = $derived(group.filter((r) => r.active && !card!.petIds.includes(r.petId) && petMap.has(r.petId)).map((r) => r.petId));
   const history = $derived(card ? completionHistory(group, $completions ?? []) : []);
-  const customTypes = $derived([...new Set(($reminders ?? []).filter((r) => r.type === 'other' && r.customType).map((r) => r.customType))]);
-  const UNITS = ['days', 'weeks', 'months', 'years'] as const;
+  // Once something has been done, the start is history: only the next date can change.
+  const started = $derived(history.length > 0);
+
+  const BUILT_IN = REMINDER_TYPES.filter((x) => x !== 'other');
+  const FIXED = ['weekly', 'monthly', 'yearly'] as const;
+  const MAX_DAY = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
   type Form = {
     name: string;
     type: ReminderType;
-    customType: string;
+    customTypeId: string | null;
+    newType: string | null; // a type of the user's own, created on saving
     notes: string;
-    nextDate: string;
-    repeats: boolean;
-    every: string;
-    unit: (typeof UNITS)[number];
     petIds: string[];
+    rep: 'once' | 'interval' | 'fixed';
+    every: string;
+    unit: (typeof INTERVAL_UNITS)[number];
+    fixed: (typeof FIXED)[number];
+    days: number[];
+    monthDay: string;
+    yearDay: string;
+    yearMonth: number;
+    startDate: string;
+    endDate: string; // '' = no end
+    timed: boolean;
+    time: string;
+    nextDate: string; // started series: the next date (changed with "Change")
   };
   let form = $state<Form | null>(null);
   let fromFilter = $state<string | null>(null);
+  let changeNext = $state(false);
+
+  const isoWeekday = (d: string) => ((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7) + 1;
+  const ymd = (d: string) => d.split('-').map(Number);
 
   // Fill once: from the card when editing; when creating, with the filtered pet already chosen.
   $effect(() => {
@@ -57,34 +93,145 @@
       const ctx = contextPet();
       const pre = ctx && petMap.has(ctx) ? ctx : null;
       fromFilter = pre;
-      form = { name: '', type: 'vaccine', customType: '', notes: '', nextDate: today(), repeats: true, every: '1', unit: 'years', petIds: pre ? [pre] : [] };
+      const d = today();
+      const [, m, day] = ymd(d);
+      form = {
+        name: '',
+        type: 'vaccine',
+        customTypeId: null,
+        newType: null,
+        notes: '',
+        petIds: pre ? [pre] : [],
+        rep: 'interval',
+        every: '1',
+        unit: 'years',
+        fixed: 'weekly',
+        days: [isoWeekday(d)],
+        monthDay: String(day),
+        yearDay: String(day),
+        yearMonth: m,
+        startDate: d,
+        endDate: '',
+        timed: false,
+        time: '09:00',
+        nextDate: d,
+      };
     } else if (card) {
+      const s = card.schedule;
+      const [, m, day] = ymd(card.startDate);
       form = {
         name: card.name,
         type: card.type,
-        customType: card.customType,
+        customTypeId: card.customTypeId,
+        newType: null,
         notes: card.notes,
-        nextDate: card.nextDate,
-        repeats: !!card.repeat,
-        every: String(card.repeat?.every ?? 1),
-        unit: card.repeat?.unit ?? 'years',
         petIds: [...card.petIds],
+        rep: s.kind === 'once' ? 'once' : s.kind === 'interval' ? 'interval' : 'fixed',
+        every: String(s.kind === 'interval' ? s.every : 1),
+        unit: s.kind === 'interval' ? s.unit : 'years',
+        fixed: isFixed(s) ? s.kind : 'weekly',
+        days: s.kind === 'weekly' ? [...s.days] : [isoWeekday(card.nextDate)],
+        monthDay: String(s.kind === 'monthly' ? s.day : s.kind === 'yearly' ? s.day : day),
+        yearDay: String(s.kind === 'yearly' ? s.day : s.kind === 'monthly' ? s.day : day),
+        yearMonth: s.kind === 'yearly' ? s.month : m,
+        startDate: card.startDate,
+        endDate: card.endDate ?? '',
+        timed: !!card.time,
+        time: card.time ?? '09:00',
+        nextDate: card.nextDate,
       };
     }
   });
 
+  /* ─── Types: the built-in ones, the user's own (plus the one in use, even if deleted), a new one ─── */
+  const ownTypes = $derived(($userTypes ?? []).filter((x) => !x.deletedAt || x.id === card?.customTypeId));
+  let addingType = $state(false);
+  let newTypeName = $state('');
+  function pickBuiltIn(ty: ReminderType) {
+    if (!form) return;
+    form.type = ty;
+    form.customTypeId = null;
+    form.newType = null;
+  }
+  function pickOwn(id: string) {
+    if (!form) return;
+    form.type = 'other';
+    form.customTypeId = id;
+    form.newType = null;
+  }
+  function addType() {
+    if (!form || !newTypeName.trim()) return;
+    const name = newTypeName.trim();
+    const same = ($userTypes ?? []).find((x) => !x.deletedAt && x.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+    if (same) pickOwn(same.id);
+    else {
+      form.type = 'other';
+      form.customTypeId = null;
+      form.newType = name;
+    }
+    addingType = false;
+    newTypeName = '';
+  }
+
+  // Renaming (or deleting, when unused) the selected type of the user's own: it changes everywhere at once.
+  let renameOpen = $state(false);
+  let renameTo = $state('');
+  let renameError = $state<MessageKey | null>(null);
+  const selectedOwn = $derived(form?.type === 'other' && form.customTypeId ? ownTypes.find((x) => x.id === form!.customTypeId) : undefined);
+  const uses = $derived(selectedOwn ? new Set(($reminders ?? []).filter((r) => r.customTypeId === selectedOwn.id).map((r) => r.groupId ?? r.id)).size : 0);
+  function openRename() {
+    renameTo = selectedOwn?.name ?? '';
+    renameError = null;
+    renameOpen = true;
+  }
+  async function confirmRename() {
+    if (!selectedOwn) return;
+    if (!renameTo.trim()) return (renameError = 'remForm.customTypeRequired');
+    if (!(await renameReminderType(selectedOwn.id, renameTo))) return (renameError = 'remForm.typeExists');
+    renameOpen = false;
+  }
+  async function confirmDeleteType() {
+    if (!selectedOwn || !(await deleteReminderType(selectedOwn.id))) return;
+    renameOpen = false;
+    pickBuiltIn('vaccine');
+  }
+
+  /* ─── Schedule and dates ─── */
+  const everyN = $derived(form ? Number(form.every) : NaN);
+  const monthDayN = $derived(form ? Number(form.monthDay) : NaN);
+  const yearDayN = $derived(form ? Number(form.yearDay) : NaN);
+  const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const schedule = $derived.by((): Schedule | null => {
+    if (!form) return null;
+    if (form.rep === 'once') return { kind: 'once' };
+    if (form.rep === 'interval') return Number.isInteger(everyN) && everyN >= 1 && everyN <= 999 ? { kind: 'interval', every: everyN, unit: form.unit } : null;
+    if (form.fixed === 'weekly') return form.days.length ? { kind: 'weekly', days: [...form.days].sort() } : null;
+    if (form.fixed === 'monthly') return Number.isInteger(monthDayN) && monthDayN >= 1 && monthDayN <= 31 ? { kind: 'monthly', day: monthDayN } : null;
+    return Number.isInteger(yearDayN) && yearDayN >= 1 && yearDayN <= MAX_DAY[form.yearMonth - 1] ? { kind: 'yearly', month: form.yearMonth, day: yearDayN } : null;
+  });
+  // The next date the series will have once saved: fixed dates always fall on the schedule.
+  const nextDate = $derived.by(() => {
+    if (!form || !schedule) return null;
+    const from = started ? form.nextDate : form.startDate;
+    if (!isDate(from)) return null;
+    return started ? (isFixed(schedule) ? firstOnOrAfter(schedule, from) : from) : firstDate(schedule, from);
+  });
+  const toggleDay = (d: number) => form && (form.days = form.days.includes(d) ? form.days.filter((x) => x !== d) : [...form.days, d]);
+
   let submitted = $state(false);
   let saving = $state(false);
   let saveError = $state(false);
-  const everyN = $derived(form ? Number(form.every) : NaN);
   const errors = $derived.by(() => {
     if (!form) return {};
+    const fixedError = form.rep !== 'fixed' ? null : form.fixed === 'weekly' ? 'remForm.daysRequired' : 'remForm.dayInvalid';
     return {
       name: !form.name.trim() ? 'remForm.nameRequired' : null,
-      customType: form.type === 'other' && !form.customType.trim() ? 'remForm.customTypeRequired' : null,
+      customType: form.type === 'other' && !form.customTypeId && !form.newType ? 'remForm.customTypeRequired' : null,
       pets: !form.petIds.length ? 'remForm.petsRequired' : null,
-      date: !/^\d{4}-\d{2}-\d{2}$/.test(form.nextDate) ? 'remForm.dateRequired' : null,
-      every: form.repeats && !(Number.isInteger(everyN) && everyN >= 1 && everyN <= 999) ? 'remForm.everyInvalid' : null,
+      schedule: !schedule ? (form.rep === 'interval' ? 'remForm.everyInvalid' : fixedError) : null,
+      date: !isDate(started ? form.nextDate : form.startDate) ? 'remForm.dateRequired' : null,
+      end: form.rep !== 'once' && form.endDate && nextDate && nextDate > form.endDate ? 'remForm.endTooEarly' : null,
+      time: form.timed && !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.time) ? 'remForm.timeRequired' : null,
     } as Record<string, MessageKey | null>;
   });
   const valid = $derived(Object.values(errors).every((e) => !e));
@@ -92,15 +239,26 @@
   async function onSave(e: SubmitEvent) {
     e.preventDefault();
     submitted = true;
-    if (!form || !valid) return;
+    if (!form || !valid || !schedule || !nextDate) return;
     saving = true;
     saveError = false;
     try {
       const f = $state.snapshot(form);
       await saveReminder(
-        { name: f.name, type: f.type, customType: f.customType, notes: f.notes, nextDate: f.nextDate, repeat: f.repeats ? { every: everyN, unit: f.unit } : null },
+        {
+          name: f.name,
+          type: f.type,
+          customTypeId: f.customTypeId,
+          notes: f.notes,
+          schedule: $state.snapshot(schedule) as Schedule,
+          startDate: started ? card!.startDate : f.startDate,
+          endDate: f.rep !== 'once' && f.endDate ? f.endDate : null,
+          time: f.timed ? f.time : null,
+          nextDate,
+        },
         f.petIds,
         card ?? null,
+        f.type === 'other' && !f.customTypeId ? f.newType : null,
       );
       back(href.reminders);
     } catch {
@@ -129,14 +287,16 @@
     back(href.reminders);
   }
   const fmt = (d: string) => formatDate(d, locale());
-  // Google Calendar copy of the saved series (one at a time), on its next date.
+  // Google Calendar copy of the saved series (one at a time), from its next date.
   const gcal = $derived(
     card
       ? googleCalendarUrl({
           title: `${card.name} · ${petNames(card.petIds, petMap, locale())}`,
           date: card.nextDate,
-          details: [`${typeLabel(card, t)} · ${repeatText(card.repeat, t)}`, card.notes].filter(Boolean).join('\n'),
-          repeat: card.repeat,
+          time: card.time,
+          details: [reminderSummary(card, t, locale(), $typeNames ?? new Map()), card.notes].filter(Boolean).join('\n'),
+          schedule: card.schedule,
+          endDate: card.endDate,
         })
       : null,
   );
@@ -159,25 +319,39 @@
       <div class="field">
         <span id="type-label">{t('remForm.type')}</span>
         <div class="chips" role="group" aria-labelledby="type-label">
-          {#each REMINDER_TYPES as ty (ty)}
-            <button type="button" aria-pressed={form.type === ty} onclick={() => form && (form.type = ty)}>{t(`remType.${ty}` as MessageKey)}</button>
+          {#each BUILT_IN as ty (ty)}
+            <button type="button" aria-pressed={form.type === ty} onclick={() => pickBuiltIn(ty)}>{t(`remType.${ty}` as MessageKey)}</button>
           {/each}
+          {#each ownTypes as ty (ty.id)}
+            <button type="button" aria-pressed={form.type === 'other' && form.customTypeId === ty.id} onclick={() => pickOwn(ty.id)}>{ty.name}</button>
+          {/each}
+          {#if form.newType}
+            <button type="button" aria-pressed={form.type === 'other' && !form.customTypeId} onclick={() => form && ((form.type = 'other'), (form.customTypeId = null))}>{form.newType}</button>
+          {/if}
+          <button type="button" class="dashed" aria-expanded={addingType} onclick={() => (addingType = !addingType)}><Icon name="plus" size={16} />{t('remForm.newType')}</button>
         </div>
-      </div>
-      {#if form.type === 'other'}
-        <label class="field">
-          <span>{t('remForm.customType')}</span>
-          <input class="input" bind:value={form.customType} maxlength="40" autocomplete="off" aria-invalid={submitted && !!errors.customType} />
-          {#if submitted && errors.customType}<p class="msg-error">{t(errors.customType)}</p>{/if}
-        </label>
-        {#if customTypes.length}
-          <div class="chips suggest">
-            {#each customTypes as c (c)}
-              <button type="button" aria-pressed={form.customType.trim() === c} onclick={() => form && (form.customType = c)}>{c}</button>
-            {/each}
+        {#if addingType}
+          <div class="add-type">
+            <label class="field grow">
+              <span>{t('remForm.newTypeName')}</span>
+              <!-- svelte-ignore a11y_autofocus -->
+              <input
+                class="input"
+                bind:value={newTypeName}
+                maxlength="40"
+                autocomplete="off"
+                autofocus
+                onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addType())}
+              />
+            </label>
+            <button type="button" class="btn primary small" disabled={!newTypeName.trim()} onclick={addType}>{t('remForm.add')}</button>
           </div>
         {/if}
-      {/if}
+        {#if selectedOwn}
+          <button type="button" class="link rename" onclick={openRename}><Icon name="edit" size={16} />{t('remForm.rename', { name: selectedOwn.name })}</button>
+        {/if}
+        {#if submitted && errors.customType}<p class="msg-error">{t(errors.customType)}</p>{/if}
+      </div>
 
       <div class="field">
         <span>{t('remForm.pets')}</span>
@@ -189,33 +363,134 @@
         {#if elsewhere.length}<p class="note">{t(elsewhere.length === 1 ? 'remForm.otherDates1' : 'remForm.otherDates', { names: petNames(elsewhere, petMap, locale()) })}</p>{/if}
       </div>
 
-      <label class="field">
-        <span>{t('remForm.nextDate')}</span>
-        <input class="input" type="date" bind:value={form.nextDate} aria-invalid={submitted && !!errors.date} />
-        {#if submitted && errors.date}<p class="msg-error">{t(errors.date)}</p>{/if}
-      </label>
-
       <div class="field">
         <span id="rep-label">{t('remForm.repetition')}</span>
         <div class="seg" role="group" aria-labelledby="rep-label">
-          <button type="button" aria-pressed={form.repeats} onclick={() => form && (form.repeats = true)}>{t('remForm.repeats')}</button>
-          <button type="button" aria-pressed={!form.repeats} onclick={() => form && (form.repeats = false)}>{t('remForm.once')}</button>
+          <button type="button" aria-pressed={form.rep === 'once'} onclick={() => form && (form.rep = 'once')}>{t('remForm.repOnce')}</button>
+          <button type="button" aria-pressed={form.rep === 'interval'} onclick={() => form && (form.rep = 'interval')}>{t('remForm.repInterval')}</button>
+          <button type="button" aria-pressed={form.rep === 'fixed'} onclick={() => form && (form.rep = 'fixed')}>{t('remForm.repFixed')}</button>
         </div>
       </div>
-      {#if form.repeats}
+
+      {#if form.rep === 'interval'}
         <div class="grid2">
           <label class="field">
             <span>{t('remForm.every')}</span>
-            <input class="input" bind:value={form.every} inputmode="numeric" maxlength="3" aria-invalid={submitted && !!errors.every} />
+            <input class="input" bind:value={form.every} inputmode="numeric" maxlength="3" aria-invalid={submitted && !!errors.schedule} />
           </label>
           <label class="field">
             <span>{t('remForm.unit')}</span>
             <select class="input" bind:value={form.unit}>
-              {#each UNITS as u (u)}<option value={u}>{t(`unit.${u}` as MessageKey)}</option>{/each}
+              {#each INTERVAL_UNITS as u (u)}<option value={u}>{t(`unit.${u}` as MessageKey)}</option>{/each}
             </select>
           </label>
         </div>
-        {#if submitted && errors.every}<p class="msg-error every">{t(errors.every)}</p>{/if}
+        {#if submitted && errors.schedule}<p class="msg-error up">{t(errors.schedule)}</p>{/if}
+        <p class="note up">{t('remForm.intervalHint')}</p>
+      {:else if form.rep === 'fixed'}
+        <div class="seg kinds" role="group" aria-label={t('remForm.fixedKind')}>
+          {#each FIXED as k (k)}
+            <button type="button" aria-pressed={form.fixed === k} onclick={() => form && (form.fixed = k)}>{t(`remForm.${k}` as MessageKey)}</button>
+          {/each}
+        </div>
+        {#if form.fixed === 'weekly'}
+          <div class="field">
+            <span id="days-label">{t('remForm.weekdays')}</span>
+            <div class="weekdays" role="group" aria-labelledby="days-label">
+              {#each [1, 2, 3, 4, 5, 6, 7] as d (d)}
+                <button type="button" aria-pressed={form.days.includes(d)} aria-label={weekdayName(d, locale())} onclick={() => toggleDay(d)}>
+                  {weekdayName(d, locale(), 'narrow')}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {:else if form.fixed === 'monthly'}
+          <div class="month-day">
+            <label class="field">
+              <span>{t('remForm.dayOfMonth')}</span>
+              <input class="input" bind:value={form.monthDay} inputmode="numeric" maxlength="2" aria-invalid={submitted && !!errors.schedule} />
+            </label>
+            <span class="of">{t('remForm.ofEachMonth')}</span>
+          </div>
+          {#if monthDayN > 28 && monthDayN <= 31}<p class="note up">{t('remForm.lastDayHint', { d: monthDayN })}</p>{/if}
+        {:else}
+          <div class="grid2">
+            <label class="field">
+              <span>{t('remForm.day')}</span>
+              <input class="input" bind:value={form.yearDay} inputmode="numeric" maxlength="2" aria-invalid={submitted && !!errors.schedule} />
+            </label>
+            <label class="field">
+              <span>{t('remForm.month')}</span>
+              <select class="input" bind:value={form.yearMonth}>
+                {#each MAX_DAY as _, i (i)}<option value={i + 1}>{monthName(i + 1, locale())}</option>{/each}
+              </select>
+            </label>
+          </div>
+          {#if form.yearMonth === 2 && yearDayN === 29}<p class="note up">{t('remForm.lastDayHint', { d: 29 })}</p>{/if}
+        {/if}
+        {#if submitted && errors.schedule}<p class="msg-error up">{t(errors.schedule)}</p>{/if}
+        <p class="note up">{t('remForm.fixedHint')}</p>
+      {/if}
+
+      <div class:grid2={form.rep !== 'once'} class="dates">
+        {#if started}
+          <div class="field">
+            <span>{t('remForm.startDate')}</span>
+            <span class="started">{t('remForm.started', { date: fmt(card!.startDate) })}</span>
+          </div>
+        {:else}
+          <label class="field">
+            <span>{t(form.rep === 'once' ? 'remForm.date' : 'remForm.startDate')}</span>
+            <input class="input" type="date" bind:value={form.startDate} aria-invalid={submitted && !!errors.date} />
+          </label>
+        {/if}
+        {#if form.rep !== 'once'}
+          <label class="field">
+            <span>{t('remForm.endDate')}</span>
+            <input class="input" type="date" bind:value={form.endDate} min={nextDate ?? undefined} aria-invalid={!!errors.end} />
+          </label>
+        {/if}
+      </div>
+      {#if submitted && errors.date && !started}<p class="msg-error up">{t(errors.date)}</p>{/if}
+      {#if errors.end}<p class="msg-error up">{t(errors.end)}</p>{/if}
+      {#if !started && nextDate && nextDate !== form.startDate}<p class="note up">{t('remForm.firstDate', { date: fmt(nextDate) })}</p>{/if}
+      {#if form.rep !== 'once'}
+        {#if form.endDate}
+          <button type="button" class="link up" onclick={() => form && (form.endDate = '')}>{t('remForm.removeEnd')}</button>
+        {:else}
+          <p class="note up">{t('remForm.noEnd')}</p>
+        {/if}
+      {/if}
+
+      {#if started}
+        {#if changeNext}
+          <label class="field next">
+            <span>{t('remForm.nextDate')}</span>
+            <input class="input" type="date" bind:value={form.nextDate} aria-invalid={submitted && !!errors.date} />
+            {#if submitted && errors.date}<p class="msg-error">{t(errors.date)}</p>{/if}
+            {#if nextDate && nextDate !== form.nextDate}<p class="note">{t('remForm.firstDate', { date: fmt(nextDate) })}</p>{/if}
+          </label>
+        {:else}
+          <div class="next-row next">
+            <span>{t('remForm.nextLabel')}: <strong>{nextDate ? fmt(nextDate) : '—'}</strong></span>
+            <button type="button" class="link" onclick={() => (changeNext = true)}>{t('remForm.change')}</button>
+          </div>
+        {/if}
+      {/if}
+
+      <div class="field">
+        <span id="time-label">{t('remForm.time')}</span>
+        <div class="seg" role="group" aria-labelledby="time-label">
+          <button type="button" aria-pressed={!form.timed} onclick={() => form && (form.timed = false)}>{t('remForm.allDay')}</button>
+          <button type="button" aria-pressed={form.timed} onclick={() => form && (form.timed = true)}>{t('remForm.atTime')}</button>
+        </div>
+      </div>
+      {#if form.timed}
+        <label class="field time">
+          <span class="sr-only">{t('remForm.time')}</span>
+          <input class="input" type="time" bind:value={form.time} aria-invalid={submitted && !!errors.time} />
+          {#if submitted && errors.time}<p class="msg-error">{t(errors.time)}</p>{/if}
+        </label>
       {/if}
 
       <label class="field">
@@ -230,6 +505,18 @@
       </div>
       {#if saveError}<p class="msg-error" role="alert">{t('common.saveFailed')}</p>{/if}
     </form>
+
+    <ConfirmDialog bind:open={renameOpen} title={t('remForm.rename', { name: selectedOwn?.name ?? '' })} confirmLabel={t('common.save')} onconfirm={confirmRename}>
+      <label class="field">
+        <span>{t('remForm.customType')}</span>
+        <input class="input" bind:value={renameTo} maxlength="40" autocomplete="off" aria-invalid={!!renameError} />
+        {#if renameError}<p class="msg-error">{t(renameError)}</p>{/if}
+      </label>
+      <p>{uses === 0 ? t('remForm.renameUses0') : uses === 1 ? t('remForm.renameUses1') : t('remForm.renameUses', { n: uses })}</p>
+      {#if uses === 0}
+        <button type="button" class="link danger" onclick={confirmDeleteType}><Icon name="trash" size={16} />{t('remForm.deleteType')}</button>
+      {/if}
+    </ConfirmDialog>
 
     {#if card}
       {#if gcal}
@@ -250,7 +537,8 @@
                 {#if h.skipped}
                   <span class="delay skipped">{t('remForm.skipped')}</span>
                 {:else}
-                  <span class="delay" class:late={h.delayDays > 0}>{delayText(h.delayDays, t)}</span>
+                  <!-- Fixed dates are marked on their own day: "Done" says it better than "On time". -->
+                  <span class="delay" class:late={h.delayDays > 0}>{h.delayDays === 0 && isFixed(card.schedule) ? t('done.dateDone') : delayText(h.delayDays, t)}</span>
                 {/if}
                 {#if h.undoable}
                   <button type="button" class="link" onclick={() => ((undoing = h), (undoOpen = true))}>{t('remForm.undo')}</button>
@@ -286,6 +574,9 @@
     gap: 6px;
   }
   .chips button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     min-height: 40px;
     padding: 0 12px;
     border: 1px solid var(--border);
@@ -301,8 +592,31 @@
     color: var(--on-accent);
     font-weight: 600;
   }
-  .suggest {
-    margin: -6px 0 14px;
+  .chips .dashed {
+    border-style: dashed;
+    border-color: var(--muted);
+    color: var(--muted);
+  }
+  .add-type {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .add-type .grow {
+    flex: 1;
+    margin: 0;
+  }
+  .add-type .btn {
+    min-height: 48px;
+  }
+  .rename {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    margin-top: 2px;
+    text-decoration: none;
   }
   .from {
     display: flex;
@@ -310,8 +624,67 @@
     gap: 6px;
     margin: 0 0 8px;
   }
-  .every {
-    margin: -8px 0 12px;
+  .up {
+    margin: -8px 0 14px;
+  }
+  .kinds {
+    margin-bottom: 14px;
+  }
+  .weekdays {
+    display: flex;
+    gap: 6px;
+  }
+  .weekdays button {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .weekdays button[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .month-day {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+  }
+  .month-day .field {
+    width: 120px;
+  }
+  .of {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .started {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    color: var(--muted);
+  }
+  .next-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 48px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    margin-bottom: 14px;
+  }
+  .time {
+    max-width: 180px;
   }
   select.input {
     appearance: auto;
@@ -358,6 +731,14 @@
     font-size: 14px;
     font-weight: 600;
     text-decoration: underline;
+  }
+  .link.danger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    color: var(--danger);
+    text-decoration: none;
   }
   .delete {
     margin-top: 20px;

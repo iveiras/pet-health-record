@@ -7,6 +7,7 @@ import { derived, writable, type Readable } from 'svelte/store';
 import type { ProcessedPhoto } from './image';
 import {
   completeCard,
+  completeFixed,
   skipCard,
   planReminderSave,
   undoCompletion,
@@ -31,6 +32,7 @@ import {
   type ReminderCard,
   type ReminderDef,
   type TableName,
+  type UserReminderType,
   type WeightEntry,
 } from './schema';
 import { nextPalette } from './themes';
@@ -260,6 +262,44 @@ export async function addWeights(date: string, entries: { petId: string; kg: num
 export const remindersQuery = shared(async () => (await db.reminders.toArray()).filter((r) => !r.deletedAt));
 export const completionsQuery = shared(async () => (await db.completions.toArray()).filter((c) => !c.deletedAt));
 
+/** The user's own reminder types, deleted ones included (a reminder may still show the name), by name. */
+export const reminderTypesQuery = shared(async () => (await db.reminderTypes.toArray()).sort((a, b) => a.name.localeCompare(b.name)));
+let typeNames: Readable<Map<string, string> | undefined> | undefined;
+/** id → name of the user's own reminder types (for typeLabel). */
+export const reminderTypeNamesQuery = () => (typeNames ??= derived(reminderTypesQuery(), (l) => l && new Map(l.map((x) => [x.id, x.name]))));
+
+const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+/** Id of the live type with that name (any case), creating it if there is none. */
+async function typeIdFor(name: string, at: string): Promise<string> {
+  const found = (await db.reminderTypes.toArray()).find((x) => !x.deletedAt && sameName(x.name, name));
+  if (found) return found.id;
+  const created: UserReminderType = { ...newRecord(), createdAt: at, updatedAt: at, name: name.trim() };
+  await db.reminderTypes.add(created);
+  return created.id;
+}
+
+/** Renames one of the user's types; false when another live type already has that name. */
+export async function renameReminderType(id: string, name: string): Promise<boolean> {
+  return db.transaction('rw', db.reminderTypes, async () => {
+    const all = await db.reminderTypes.toArray();
+    if (all.some((x) => x.id !== id && !x.deletedAt && sameName(x.name, name))) return false;
+    const cur = all.find((x) => x.id === id);
+    if (cur && cur.name !== name.trim()) await db.reminderTypes.put(touch({ ...cur, name: name.trim() }));
+    return true;
+  });
+}
+
+/** Deletes one of the user's types, only when no reminder uses it (false otherwise). */
+export async function deleteReminderType(id: string): Promise<boolean> {
+  return db.transaction('rw', db.reminderTypes, db.reminders, async () => {
+    if ((await db.reminders.toArray()).some((r) => !r.deletedAt && r.customTypeId === id)) return false;
+    const cur = await db.reminderTypes.get(id);
+    if (cur && !cur.deletedAt) await db.reminderTypes.put(touch({ ...cur, deletedAt: now() }));
+    return true;
+  });
+}
+
 /** Plain copy: screens may hold cards in Svelte state, whose proxies IndexedDB cannot store. */
 const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
@@ -276,11 +316,15 @@ async function deleteCompletionsOf(reminderIds: string[], at: string) {
   await db.completions.bulkPut(cs.map((c) => ({ ...c, deletedAt: at, updatedAt: at })));
 }
 
-/** Creates a reminder for the chosen pets (card null) or saves the edits of a card. */
-export async function saveReminder(def: ReminderDef, petIds: string[], card: ReminderCard | null) {
+/**
+ * Creates a reminder for the chosen pets (card null) or saves the edits of a card. With `newType`,
+ * the reminder gets that type of the user's own, created now (or the existing one with that name).
+ */
+export async function saveReminder(def: ReminderDef, petIds: string[], card: ReminderCard | null, newType: string | null = null) {
   [def, petIds, card] = plain([def, petIds, card]);
-  await db.transaction('rw', db.reminders, db.completions, async () => {
+  await db.transaction('rw', db.reminders, db.completions, db.reminderTypes, async () => {
     const at = now();
+    if (newType) def = { ...def, type: 'other', customTypeId: await typeIdFor(newType, at) };
     const changed = planReminderSave(def, petIds, card, card ? await groupOf(card) : [], at);
     await db.reminders.bulkPut(changed);
     await deleteCompletionsOf(changed.filter((r) => r.deletedAt).map((r) => r.id), at);
@@ -307,6 +351,17 @@ export async function skipReminders(card: ReminderCard, petIds: string[], note: 
     await db.reminders.bulkPut(skipped.reminders);
   });
   return skipped;
+}
+
+/** Fixed-date series: marks the ticked dates as done (or skipped); see completeFixed. */
+export async function completeFixedReminders(card: ReminderCard, petIds: string[], ticked: string[], skip: boolean, note: string) {
+  [card, petIds, ticked] = plain([card, petIds, ticked]);
+  const res = completeFixed(card, petIds, ticked, skip, note);
+  await db.transaction('rw', db.reminders, db.completions, async () => {
+    await db.completions.bulkAdd(res.completions);
+    await db.reminders.bulkPut(res.reminders);
+  });
+  return res;
 }
 
 /** Undoes completions (or skips): each reminder goes back to the date it had before. */
