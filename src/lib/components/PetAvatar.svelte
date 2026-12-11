@@ -1,11 +1,16 @@
 <script lang="ts">
   import type { Pet } from '../schema';
 
-  let { pet, photo = null, size = 56 }: { pet: Pick<Pet, 'theme' | 'species'>; photo?: string | null; size?: number } = $props();
+  let {
+    pet,
+    photo = null,
+    size = 56,
+    square = false,
+  }: { pet: Pick<Pet, 'theme' | 'species'>; photo?: string | null; size?: number; square?: boolean } = $props();
 </script>
 
 <!-- data-pet-theme gives this pet's --soft and --accent in light and dark mode -->
-<div class="avatar" data-pet-theme={pet.theme} style:width="{size}px" style:height="{size}px">
+<div class="avatar" class:square data-pet-theme={pet.theme} style:width="{size}px" style:height="{size}px">
   {#if photo}
     <img src={photo} alt="" width={size} height={size} />
   {:else}
@@ -31,7 +36,12 @@
     flex: none;
     background: var(--soft);
   }
+  .square {
+    border-radius: 28%;
+  }
   svg {
+    width: 62%;
+    height: 62%;
     fill: var(--accent);
   }
   .eye {

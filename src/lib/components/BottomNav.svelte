@@ -3,6 +3,7 @@
   import PetAvatar from './PetAvatar.svelte';
   import { allPetsQuery, petsQuery, photosQuery, photoSrc } from '../data';
   import { t } from '../i18n/index.svelte';
+  import type { MessageKey } from '../i18n/es';
   import { contextPet, setContextPet } from '../petContext.svelte';
   import { go, href, petOf, pickerModeOf, sameSection, switchTo, tabOf, type Route } from '../router.svelte';
 
@@ -16,20 +17,27 @@
   const mode = $derived(pickerModeOf(route));
   // The pet shown on the centre button: the route's own pet, or the filter in reminders/sittings.
   // On forms it stays visible (dimmed): the route's own pet, or the filter the form was opened from.
-  const shownId = $derived(mode === 'filter' ? contextPet() : mode === 'open' ? null : (petOf(route) ?? (mode === 'disabled' ? contextPet() : null)));
+  const shownId = $derived(mode === 'filter' || mode === 'open' ? contextPet() : (petOf(route) ?? (mode === 'disabled' ? contextPet() : null)));
   const shown = $derived(shownId ? ($allPets ?? []).find((p) => p.id === shownId) : undefined);
   const filtering = $derived(mode === 'filter');
+  // First tab: the profile ("Ficha") of the pet in context, or the Overview when there is none.
+  const ctxPet = $derived.by(() => {
+    const id = contextPet();
+    return id ? ($allPets ?? []).find((p) => p.id === id) : undefined;
+  });
 
-  const sideTabs = [
+  const sideTabs = $derived([
     [
-      { id: 'home', icon: 'grid', label: 'nav.home', to: href.home },
-      { id: 'reminders', icon: 'calendar', label: 'nav.reminders', to: href.reminders },
+      ctxPet
+        ? ({ id: 'pet', icon: 'idcard', label: 'nav.profile', to: href.pet(ctxPet.id), theme: ctxPet.theme } as const)
+        : ({ id: 'home', icon: 'grid', label: 'nav.home', to: href.home, theme: undefined } as const),
+      { id: 'reminders', icon: 'calendar', label: 'nav.reminders', to: href.reminders, theme: undefined },
     ],
     [
       { id: 'sittings', icon: 'users', label: 'nav.sittings', to: href.sittings },
-      { id: 'settings', icon: 'settings', label: 'nav.settings', to: href.settings },
+      { id: 'settings', icon: 'settings', label: 'nav.settings', to: href.settings, theme: undefined },
     ],
-  ] as const;
+  ] as const);
 
   let dialog: HTMLDialogElement | undefined = $state();
   const open = () => dialog?.showModal();
@@ -93,9 +101,11 @@
     else open();
   }
 
+  /** Removes the pet in context; from a pet's own screens, that means going back to the Overview. */
   function clearFilter() {
     close();
     setContextPet(null);
+    if (mode === 'switch') go(href.home);
   }
 
   // Tapping outside the panel (on the backdrop) closes it.
@@ -106,8 +116,8 @@
   );
 </script>
 
-{#snippet tab(item: (typeof sideTabs)[number][number])}
-  <a href={item.to} aria-current={active === item.id ? 'page' : undefined}>
+{#snippet tab(item: { id: string; icon: 'grid' | 'idcard' | 'calendar' | 'users' | 'settings'; label: MessageKey; to: string; theme?: string })}
+  <a href={item.to} aria-current={active === item.id ? 'page' : undefined} data-pet-theme={item.theme}>
     <Icon name={item.icon} />
     <span>{t(item.label)}</span>
   </a>
@@ -154,7 +164,7 @@
       </button>
     {/each}
   </div>
-  {#if filtering && shownId}
+  {#if shownId && mode !== 'disabled'}
     <button type="button" class="clear" onclick={clearFilter}><Icon name="x" size={16} />{t('picker.clear')}</button>
   {/if}
 </dialog>

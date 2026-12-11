@@ -1,23 +1,27 @@
 <script lang="ts">
   import PetTag from './PetTag.svelte';
+  import { reminderTypeNamesQuery } from '../data';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
-  import { dueText, repeatText, typeLabel } from '../reminderText';
+  import { dueText, reminderSummary } from '../reminderText';
   import { href } from '../router.svelte';
-  import { dueInfo, type Pet, type ReminderCard } from '../schema';
+  import { dueInfo, pendingDates, type Pet, type ReminderCard } from '../schema';
 
   let { card, pets }: { card: ReminderCard; pets: Map<string, Pet> } = $props();
 
+  const typeNames = reminderTypeNamesQuery();
   const due = $derived(dueInfo(card.nextDate));
   const overdue = $derived(due.bucket === 'overdue');
   const first = $derived(card.records[0].id);
+  // Fixed dates that went by without being marked are still pending.
+  const unmarked = $derived(overdue ? pendingDates(card).length : 0);
 </script>
 
 <article class="card reminder" class:overdue>
   <div class="top">
     <div class="what">
       <h3>{card.name}</h3>
-      <div class="sub">{typeLabel(card, t)} · {repeatText(card.repeat, t)}</div>
+      <div class="sub">{reminderSummary(card, t, locale(), $typeNames ?? new Map())}</div>
       <div class="tags">
         {#each card.petIds as id (id)}
           {@const p = pets.get(id)}
@@ -27,9 +31,10 @@
     </div>
     <div class="when">
       <div class="date">{formatDate(card.nextDate, locale(), { day: 'numeric', month: 'short' })}</div>
-      <div class="due">{dueText(due.days, t)}</div>
+      <div class="due">{unmarked > 1 ? t('due.unmarked', { n: unmarked }) : dueText(due.days, t)}</div>
     </div>
   </div>
+  {#if card.endDate}<div class="until">{t('rem.until', { date: formatDate(card.endDate, locale()) })}</div>{/if}
   <div class="actions">
     <a class="btn primary small" href={href.reminderDone(first)}>{t('rem.markDone')}</a>
     <a class="btn small" href={href.reminderEdit(first)}>{t('common.edit')}</a>
@@ -82,6 +87,11 @@
   .overdue .date,
   .overdue .due {
     color: var(--danger);
+  }
+  .until {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 6px;
   }
   .actions {
     display: flex;

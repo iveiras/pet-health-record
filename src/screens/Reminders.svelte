@@ -3,7 +3,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import ReminderCalendar from '../lib/components/ReminderCalendar.svelte';
   import ReminderItem from '../lib/components/ReminderItem.svelte';
-  import { petsQuery, remindersQuery } from '../lib/data';
+  import { petsQuery, reminderTypeNamesQuery, remindersQuery } from '../lib/data';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { contextPet } from '../lib/petContext.svelte';
@@ -15,6 +15,7 @@
 
   const reminders = remindersQuery();
   const pets = petsQuery();
+  const typeNames = reminderTypeNamesQuery();
   const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
   const all = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)));
 
@@ -22,7 +23,7 @@
   let typeKey = $state<string | null>(null);
   const types = $derived.by(() => {
     const seen = new Map<string, string>();
-    for (const c of all) seen.set(reminderTypeKey(c), typeLabel(c, t));
+    for (const c of all) seen.set(reminderTypeKey(c), typeLabel(c, t, $typeNames ?? new Map()));
     return [...seen].sort((a, b) => a[1].localeCompare(b[1], locale()));
   });
   $effect(() => {

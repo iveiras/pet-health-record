@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import PetTag from './PetTag.svelte';
+  import { reminderTypeNamesQuery } from '../data';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
   import { typeLabel } from '../reminderText';
@@ -10,6 +11,7 @@
   /** Month view: a coloured dot per pet on each reminder date, including the expected repeats. */
   let { cards, pets }: { cards: ReminderCard[]; pets: Map<string, Pet> } = $props();
 
+  const typeNames = reminderTypeNamesQuery();
   const now = today();
   let month = $state(now.slice(0, 7)); // YYYY-MM
   let selected = $state(now);
@@ -30,7 +32,7 @@
   const byDay = $derived.by(() => {
     const m = new Map<string, Item[]>();
     for (const card of cards)
-      for (const date of occurrences(card, first, last)) m.set(date, [...(m.get(date) ?? []), { card, date, projected: date !== card.nextDate }]);
+      for (const date of occurrences(card, first, last)) m.set(date, [...(m.get(date) ?? []), { card, date, projected: card.schedule.kind === 'interval' && date !== card.nextDate }]);
     return m;
   });
   const dayItems = $derived(byDay.get(selected) ?? []);
@@ -99,7 +101,7 @@
         <a href={href.reminderEdit(it.card.records[0].id)}>
           <span class="what">
             <span class="name">{it.card.name}</span>
-            <span class="sub">{it.projected ? t('cal.projected') : typeLabel(it.card, t)}</span>
+            <span class="sub">{it.projected ? t('cal.projected') : typeLabel(it.card, t, $typeNames ?? new Map())}{it.card.time ? ` · ${it.card.time}` : ''}</span>
             <span class="tags">
               {#each it.card.petIds as id (id)}
                 {@const p = pets.get(id)}

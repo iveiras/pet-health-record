@@ -12,7 +12,10 @@ export const setContextPet = (id: string | null) => {
   state.petId = id;
 };
 
-/** Visiting a pet sets the context; the overview and settings clear it; other screens keep it. */
+/**
+ * Visiting a pet sets the context; the Overview clears it (as does "Remove filter" in the picker);
+ * every other screen keeps it, so the first tab stays that pet's profile.
+ */
 export function followRoute(r: Route) {
   switch (r.name) {
     case 'pet':
@@ -22,8 +25,6 @@ export function followRoute(r: Route) {
       state.petId = r.id;
       break;
     case 'home':
-    case 'settings':
-    case 'import':
       state.petId = null;
       break;
   }

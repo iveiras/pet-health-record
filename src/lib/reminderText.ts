@@ -1,17 +1,47 @@
-/** Wording for reminders: type, repeat, how far away, delays and lists of pet names. */
+/** Wording for reminders: type, schedule, how far away, delays and lists of pet names. */
 import type { MessageKey } from './i18n/es';
-import type { Pet, Repeat, Reminder } from './schema';
+import type { Pet, Reminder, Schedule } from './schema';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
-export const typeLabel = (r: Pick<Reminder, 'type' | 'customType'>, t: Translate) =>
-  r.type === 'other' ? r.customType || t('remType.other') : t(`remType.${r.type}` as MessageKey);
+/** Built-in type, or the name of the user's own type (`typeNames`: id → name, deleted ones included). */
+export const typeLabel = (r: Pick<Reminder, 'type' | 'customTypeId'>, t: Translate, typeNames: Map<string, string>) =>
+  r.type === 'other' ? (r.customTypeId && typeNames.get(r.customTypeId)) || t('remType.otherPlain') : t(`remType.${r.type}` as MessageKey);
 
-/** "cada 4 semanas", "cada año", "una vez". */
-export function repeatText(repeat: Repeat, t: Translate) {
-  if (!repeat) return t('repeat.once');
-  const k = `repeat.${repeat.unit}${repeat.every === 1 ? '1' : ''}` as MessageKey;
-  return t(k, { n: repeat.every });
+/** Weekday name (ISO: 1 = Monday) in the current language. */
+export const weekdayName = (d: number, locale: string, width: 'long' | 'short' | 'narrow' = 'long') =>
+  new Intl.DateTimeFormat(locale, { weekday: width, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, d))); // 1 Jan 2024 was a Monday
+
+/** Month name (1-12) in the current language. */
+export const monthName = (m: number, locale: string) => new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, 1)));
+
+/** "una vez", "cada 4 semanas", "lunes y miércoles", "día 15 de cada mes", "cada 1 de enero". */
+export function scheduleText(s: Schedule, t: Translate, locale: string) {
+  switch (s.kind) {
+    case 'once':
+      return t('repeat.once');
+    case 'interval':
+      return t(`repeat.${s.unit}${s.every === 1 ? '1' : ''}` as MessageKey, { n: s.every });
+    case 'weekly':
+      if (s.days.length === 7) return t('repeat.days1');
+      return t('schedule.weekly', { days: new Intl.ListFormat(locale, { type: 'conjunction' }).format([...s.days].sort().map((d) => weekdayName(d, locale))) });
+    case 'monthly':
+      return t('schedule.monthly', { d: s.day });
+    case 'yearly':
+      return t('schedule.yearly', {
+        date: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, s.month - 1, s.day))),
+      });
+  }
+}
+
+/** The line under a reminder's name: "Vacuna · cada año", "Medicación · lunes y miércoles · 09:00". */
+export function reminderSummary(
+  r: Pick<Reminder, 'type' | 'customTypeId' | 'schedule' | 'time'>,
+  t: Translate,
+  locale: string,
+  typeNames: Map<string, string>,
+) {
+  return [typeLabel(r, t, typeNames), scheduleText(r.schedule, t, locale), r.time].filter(Boolean).join(' · ');
 }
 
 /** "hoy", "mañana", "en 5 días", "8 días de retraso". */

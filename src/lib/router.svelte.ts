@@ -81,7 +81,10 @@ export const href = {
 
 export type Tab = 'home' | 'reminders' | 'pet' | 'sittings' | 'settings';
 
-/** Bottom-bar tab that is active for a route: a pet's screens light up the centre pet button. */
+/**
+ * Bottom-bar tab that is active for a route: a pet's screens light up the centre pet button and the
+ * first tab, which is that pet's profile ("Ficha") while a pet is in context and the Overview otherwise.
+ */
 export function tabOf(r: Route): Tab {
   switch (r.name) {
     case 'pet':
@@ -110,6 +113,8 @@ export function tabOf(r: Route): Tab {
  * - filter: show only one pet's items (reminders, sittings);
  * - open: open the chosen pet's profile (overview, settings);
  * - disabled: forms and flows, so unsaved changes are never lost.
+ * Except on forms, the picker can also remove the pet in context ("Remove filter"): from a pet's
+ * screens that goes back to the Overview.
  */
 export type PickerMode = 'switch' | 'filter' | 'open' | 'disabled';
 

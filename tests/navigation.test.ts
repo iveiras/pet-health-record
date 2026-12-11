@@ -35,19 +35,17 @@ describe('bottom bar', () => {
 });
 
 describe('pet in context', () => {
-  it('follows pet screens, survives reminders and sittings, and is cleared by Overview and Settings', () => {
+  it('follows pet screens, survives every other screen and is cleared only by the Overview', () => {
     setContextPet(null);
     followRoute(r(href.petWeight(ID)));
     expect(contextPet()).toBe(ID);
-    followRoute(r(href.reminders));
-    followRoute(r(href.sittings));
-    followRoute(r(href.weights));
+    for (const h of [href.reminders, href.sittings, href.weights, href.settings, href.import, href.reminderNew]) followRoute(r(h));
     expect(contextPet()).toBe(ID);
     followRoute(r(href.home));
     expect(contextPet()).toBeNull();
     setContextPet(OTHER);
-    followRoute(r(href.settings));
-    expect(contextPet()).toBeNull();
+    followRoute(r(href.pet(ID)));
+    expect(contextPet()).toBe(ID);
   });
 });
 
