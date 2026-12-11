@@ -2,7 +2,8 @@
  * Repository: the only module the screens use to read and write the database.
  * Reads are exposed as Dexie live queries (Svelte-compatible stores).
  */
-import Dexie, { liveQuery } from 'dexie';
+import { liveQuery } from 'dexie';
+import { derived, writable, type Readable } from 'svelte/store';
 import type { ProcessedPhoto } from './image';
 import {
   completeCard,
@@ -55,21 +56,33 @@ export async function initData() {
   }
 }
 
+/**
+ * A live query shared by every screen and kept running: a screen that opens gets the current value
+ * at once, instead of an empty first frame while IndexedDB answers (e.g. when switching pets).
+ */
+function shared<T>(query: () => Promise<T>): () => Readable<T | undefined> {
+  let store: ReturnType<typeof writable<T | undefined>> | undefined;
+  return () => {
+    if (!store) {
+      const s = writable<T | undefined>(undefined);
+      liveQuery(query).subscribe({ next: (v) => s.set(v), error: (e) => console.error(e) });
+      store = s;
+    }
+    return { subscribe: store.subscribe };
+  };
+}
+
+/** Every pet that is not deleted, archived ones included (for themes and Settings), in their order. */
+export const allPetsQuery = shared(async () => (await db.pets.orderBy('order').toArray()).filter((p) => !p.deletedAt));
+
 /** Active pets (not deleted, not archived), in their order. */
-export const petsQuery = () =>
-  liveQuery(async () => (await db.pets.orderBy('order').toArray()).filter((p) => !p.deletedAt && !p.archived));
+export const petsQuery = () => derived(allPetsQuery(), (ps) => ps?.filter((p) => !p.archived));
 
-/** Every pet that is not deleted, archived ones included (for themes and Settings). */
-export const allPetsQuery = () => liveQuery(async () => (await db.pets.orderBy('order').toArray()).filter((p) => !p.deletedAt));
-
-export const petQuery = (id: string) => liveQuery(async () => {
-  const p = await db.pets.get(id);
-  return p && !p.deletedAt ? p : null;
-});
+/** One pet (archived ones too); null when it does not exist or was deleted, undefined while loading. */
+export const petQuery = (id: string) => derived(allPetsQuery(), (ps) => (ps ? (ps.find((p) => p.id === id) ?? null) : undefined));
 
 /** Latest live photo per pet. */
-export const photosQuery = () =>
-  liveQuery(async () => {
+export const photosQuery = shared(async () => {
     const map = new Map<string, Photo>();
     for (const ph of await db.photos.toArray()) {
       if (ph.deletedAt) continue;
@@ -77,16 +90,15 @@ export const photosQuery = () =>
       if (!cur || cur.updatedAt < ph.updatedAt) map.set(ph.petId, ph);
     }
     return map;
-  });
+});
 
 export type MetaInfo = { lastExport: string | null; firstRun: string | null; deviceId: string | null; undoAt: string | null };
 
-export const metaQuery = () =>
-  liveQuery(async (): Promise<MetaInfo> => {
-    const rows = await db.meta.bulkGet(['lastExport', 'firstRun', 'deviceId', 'undoAt']);
-    const v = (i: number) => (rows[i]?.value as string | undefined) ?? null;
-    return { lastExport: v(0), firstRun: v(1), deviceId: v(2), undoAt: v(3) };
-  });
+export const metaQuery = shared(async (): Promise<MetaInfo> => {
+  const rows = await db.meta.bulkGet(['lastExport', 'firstRun', 'deviceId', 'undoAt']);
+  const v = (i: number) => (rows[i]?.value as string | undefined) ?? null;
+  return { lastExport: v(0), firstRun: v(1), deviceId: v(2), undoAt: v(3) };
+});
 
 export const photoSrc = (p: Photo | undefined) => (p ? `data:${p.mime};base64,${p.data}` : null);
 
@@ -195,26 +207,23 @@ export async function removePhoto(petId: string) {
 
 /* ───────── Weights ───────── */
 
-const petWeights = async (petId: string) =>
-  sortedWeights(await db.weights.where('[petId+date]').between([petId, Dexie.minKey], [petId, Dexie.maxKey]).toArray(), petId);
+/** Every live weight, of every pet. */
+export const allWeightsQuery = shared(async () => (await db.weights.toArray()).filter((w) => !w.deletedAt));
 
 /** Live weights of a pet, oldest first. */
-export const weightsQuery = (petId: string) => liveQuery(() => petWeights(petId));
+export const weightsQuery = (petId: string) => derived(allWeightsQuery(), (ws) => ws && sortedWeights(ws, petId));
 
 /** Latest live weight per pet. */
 export const latestWeightsQuery = () =>
-  liveQuery(async () => {
+  derived(allWeightsQuery(), (ws) => {
+    if (!ws) return undefined;
     const map = new Map<string, WeightEntry>();
-    for (const w of await db.weights.toArray()) {
-      if (w.deletedAt) continue;
+    for (const w of ws) {
       const cur = map.get(w.petId);
       if (!cur || cur.date < w.date || (cur.date === w.date && cur.createdAt < w.createdAt)) map.set(w.petId, w);
     }
     return map;
   });
-
-/** Every live weight (for same-day warnings in the global form). */
-export const allWeightsQuery = () => liveQuery(async () => (await db.weights.toArray()).filter((w) => !w.deletedAt));
 
 export const getWeight = async (id: string) => {
   const w = await db.weights.get(id);
@@ -248,8 +257,8 @@ export async function addWeights(date: string, entries: { petId: string; kg: num
 
 /* ───────── Reminders ───────── */
 
-export const remindersQuery = () => liveQuery(async () => (await db.reminders.toArray()).filter((r) => !r.deletedAt));
-export const completionsQuery = () => liveQuery(async () => (await db.completions.toArray()).filter((c) => !c.deletedAt));
+export const remindersQuery = shared(async () => (await db.reminders.toArray()).filter((r) => !r.deletedAt));
+export const completionsQuery = shared(async () => (await db.completions.toArray()).filter((c) => !c.deletedAt));
 
 /** Plain copy: screens may hold cards in Svelte state, whose proxies IndexedDB cannot store. */
 const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -259,7 +268,6 @@ async function groupOf(card: ReminderCard): Promise<Reminder[]> {
   const gid = card.records[0].groupId;
   return gid ? (await db.reminders.where('groupId').equals(gid).toArray()).filter((r) => !r.deletedAt) : card.records;
 }
-export const reminderGroupQuery = (card: ReminderCard) => liveQuery(() => groupOf(card));
 
 /** Completions of reminders that have just been deleted go with them (no record points to a deleted one). */
 async function deleteCompletionsOf(reminderIds: string[], at: string) {
