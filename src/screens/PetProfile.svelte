@@ -3,13 +3,13 @@
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
   import { clock } from '../lib/clock';
-  import { petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
+  import { completionCountsQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
   import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
-  import { doseText, scheduleText } from '../lib/reminderText';
+  import { doseText, recurrenceText } from '../lib/reminderText';
   import { href } from '../lib/router.svelte';
-  import { addDays, ageOn, dueInfo, dueTime, reminderCards, today, type ReminderCard } from '../lib/schema';
+  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, reminderCards, today, type ReminderCard } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
@@ -24,16 +24,20 @@
   const overdue = $derived(pending.filter((r) => dueInfo(r.nextDate, dueTime(r), $clock).bucket === 'overdue').length);
   // Current treatment: this pet's active reminders of the Treatment type (the same series the Reminders list shows).
   const treatments = $derived(reminderCards(pending.filter((r) => r.type === 'treatment'), [id]));
+  const counts = completionCountsQuery();
   const treatmentLine = (c: ReminderCard) => {
-    const s = c.schedule;
-    const when = s.kind === 'hourly' ? (s.every === 24 ? c.time : doseText(s.every, c.time ?? '00:00', t, locale())) : c.time;
+    const rec = c.recurrence;
+    const when = rec?.unit === 'hours' ? (rec.every === 24 ? c.time : doseText(rec.every, c.time ?? '00:00', t, locale())) : c.time;
+    const left = cardRemaining(c, $counts ?? new Map());
     const span =
       c.startDate > today()
         ? t('pet.treatmentStarts', { date: formatDate(c.startDate, locale(), { day: 'numeric', month: 'short' }) })
         : c.endDate
           ? t('pet.treatmentUntil', { date: formatDate(c.endDate, locale(), { day: 'numeric', month: 'short' }) })
-          : null;
-    return [scheduleText(s, t, locale()), when, span].filter(Boolean).join(' · ');
+          : c.endCount && Number.isFinite(left)
+            ? t('pet.treatmentLeft', { n: left, total: c.endCount })
+            : null;
+    return [recurrenceText(rec, t, locale(), c.onLate !== 'shift'), when, span].filter(Boolean).join(' · ');
   };
   const remindersSub = $derived(
     overdue

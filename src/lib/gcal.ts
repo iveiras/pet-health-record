@@ -4,40 +4,48 @@
  * launches apps that accept links from the browser, and this is the one that does.
  * The event is a copy: later delays or skips in the app do not reach it.
  */
-import { addDays, doseTimes, type Schedule } from './schema';
+import { addDays, doseTimes, type Recurrence } from './schema';
 
-const FREQ = { days: 'DAILY', weeks: 'WEEKLY', months: 'MONTHLY', years: 'YEARLY' } as const;
 const BYDAY = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 
 /**
  * RFC 5545 repeat rule (null for a single date), e.g. FREQ=MONTHLY;INTERVAL=4 or FREQ=WEEKLY;BYDAY=MO,WE.
  * Day 29-31 of each month: months without that day use their last one, as in the app.
- * Doses: Google Calendar has no hourly repeats, so each dose time is its own daily series
- * (see doseCalendarUrls).
+ * Every N hours: Google Calendar has no hourly repeats, so each dose time is its own daily series
+ * (see doseCalendarUrls), and hours that do not divide a day have no rule.
+ * The end: UNTIL a date, or COUNT times.
  */
-export function rrule(s: Schedule, endDate: string | null, timed = false): string | null {
+export function rrule(rec: Recurrence | null, end: { date?: string | null; count?: number | null } = {}, timed = false): string | null {
+  if (!rec) return null;
+  const every = rec.every > 1 ? `;INTERVAL=${rec.every}` : '';
   let rule: string;
-  switch (s.kind) {
-    case 'once':
-      return null;
-    case 'interval':
-      rule = `FREQ=${FREQ[s.unit]};INTERVAL=${s.every}`;
-      break;
-    case 'weekly':
-      rule = `FREQ=WEEKLY;BYDAY=${[...s.days].sort().map((d) => BYDAY[d - 1]).join(',')}`;
-      break;
-    case 'monthly':
-      rule = s.day <= 28 ? `FREQ=MONTHLY;BYMONTHDAY=${s.day}` : `FREQ=MONTHLY;BYMONTHDAY=${Array.from({ length: s.day - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1`;
-      break;
-    case 'yearly':
-      rule = `FREQ=YEARLY;BYMONTH=${s.month};BYMONTHDAY=${s.day}`;
-      break;
-    case 'hourly':
+  switch (rec.unit) {
+    case 'hours':
+      if (24 % rec.every) return null;
       rule = 'FREQ=DAILY';
+      break;
+    case 'days':
+      rule = `FREQ=DAILY${every}`;
+      break;
+    case 'weeks':
+      rule = `FREQ=WEEKLY${every};BYDAY=${[...rec.days].sort((a, b) => a - b).map((d) => BYDAY[d - 1]).join(',')}`;
+      break;
+    case 'months':
+      if ('day' in rec)
+        rule =
+          rec.day <= 28
+            ? `FREQ=MONTHLY${every};BYMONTHDAY=${rec.day}`
+            : `FREQ=MONTHLY${every};BYMONTHDAY=${Array.from({ length: rec.day - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1`;
+      else rule = `FREQ=MONTHLY${every};BYDAY=${rec.week}${BYDAY[rec.weekday - 1]}`;
+      break;
+    case 'years':
+      rule = `FREQ=YEARLY${every};BYMONTH=${rec.month};BYMONTHDAY=${rec.day}`;
       break;
   }
   // UNTIL (inclusive): a date for all-day events; for timed ones, the end of that day (UTC, as RFC 5545 asks).
-  return endDate ? `${rule};UNTIL=${endDate.replace(/-/g, '')}${timed ? 'T235959Z' : ''}` : rule;
+  if (end.date) return `${rule};UNTIL=${end.date.replace(/-/g, '')}${timed ? 'T235959Z' : ''}`;
+  if (end.count && Number.isFinite(end.count)) return `${rule};COUNT=${end.count}`;
+  return rule;
 }
 
 /** The date and time as Google wants them: 20261211 (all day) or 20261211T093000. */
@@ -56,8 +64,9 @@ export function googleCalendarUrl(e: {
   date: string;
   time: string | null;
   details: string;
-  schedule: Schedule;
+  recurrence: Recurrence | null;
   endDate: string | null;
+  count?: number | null;
   timeZone?: string;
 }): string {
   const q = new URLSearchParams({ action: 'TEMPLATE', text: e.title });
@@ -69,14 +78,16 @@ export function googleCalendarUrl(e: {
     if (tz) q.set('ctz', tz);
   } else q.set('dates', `${stamp(e.date)}/${stamp(addDays(e.date, 1))}`); // all day: the end is the next day
   q.set('details', e.details);
-  const rule = rrule(e.schedule, e.endDate, !!e.time);
+  const rule = rrule(e.recurrence, { date: e.endDate, count: e.count }, !!e.time);
   if (rule) q.set('recur', `RRULE:${rule}`);
   return `https://calendar.google.com/calendar/render?${q}`;
 }
 
 /**
  * Doses several times a day: one daily series per dose time, each from its first dose on or after
- * the next pending one (`date` at `time`). Times with no dose left before the end are left out.
+ * the next pending one (`date` at `time`). A series that ends after `count` doses shares them out
+ * from the next one (19 doses at 00:00, 08:00 and 16:00: 7, 6 and 6). Times with no dose left are
+ * left out. Hours that do not divide a day: a single event, the next dose.
  */
 export function doseCalendarUrls(e: {
   title: string;
@@ -86,13 +97,21 @@ export function doseCalendarUrls(e: {
   every: number;
   details: string;
   endDate: string | null;
+  count?: number | null;
   timeZone?: string;
 }): { time: string; url: string }[] {
-  return doseTimes(e.every, e.first)
+  const times = doseTimes(e.every, e.first);
+  if (!times.length) return [{ time: e.time, url: googleCalendarUrl({ ...e, recurrence: null }) }];
+  const n = times.length;
+  const total = e.count && Number.isFinite(e.count) ? e.count : null;
+  return times
     .map((time) => ({ time, date: time >= e.time ? e.date : addDays(e.date, 1) }))
-    .filter((x) => !e.endDate || x.date <= e.endDate)
-    .map(({ time, date }) => ({
+    .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time)) // from the next dose
+    .map((x, i) => ({ ...x, count: total === null ? null : Math.floor(total / n) + (i < total % n ? 1 : 0) }))
+    .filter((x) => (!e.endDate || x.date <= e.endDate) && x.count !== 0)
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map(({ time, date, count }) => ({
       time,
-      url: googleCalendarUrl({ title: e.title, date, time, details: e.details, schedule: { kind: 'hourly', every: e.every }, endDate: e.endDate, timeZone: e.timeZone }),
+      url: googleCalendarUrl({ title: e.title, date, time, details: e.details, recurrence: { unit: 'hours', every: e.every }, endDate: e.endDate, count, timeZone: e.timeZone }),
     }));
 }

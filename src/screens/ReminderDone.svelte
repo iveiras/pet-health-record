@@ -5,6 +5,7 @@
   import {
     completeFixedReminders,
     completeReminders,
+    completionCountsQuery,
     petsQuery,
     photosQuery,
     photoSrc,
@@ -17,7 +18,21 @@
   import { contextPet } from '../lib/petContext.svelte';
   import { delayText, reminderSummary } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
-  import { daysBetween, isFixed, isHourly, nextSlotAfter, nowSlot, pendingSlots, reminderCards, slotParts, today, type ReminderCard } from '../lib/schema';
+  import {
+    cardRemaining,
+    daysBetween,
+    isHourly,
+    keepsDates,
+    nextSlotAfter,
+    nowSlot,
+    pendingSlots,
+    reminderCards,
+    slotKey,
+    slotOf,
+    slotParts,
+    today,
+    type ReminderCard,
+  } from '../lib/schema';
 
   let { reminderId }: { reminderId: string } = $props();
 
@@ -25,14 +40,17 @@
   const pets = petsQuery();
   const photos = photosQuery();
   const typeNames = reminderTypeNamesQuery();
+  const doneCounts = completionCountsQuery();
   const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
-  const loaded = $derived(!!$reminders && !!$pets);
+  const loaded = $derived(!!$reminders && !!$pets && !!$doneCounts);
 
   // The card is fixed when the screen opens, so it does not change under the user's fingers.
   let card = $state.raw<ReminderCard | null>(null);
   let picked = $state<string[]>([]);
   let fromFilter = $state<string | null>(null);
   let date = $state(today());
+  // Hourly series that shift are counted from the time of the dose: asked, now by default.
+  let time = $state(slotParts(nowSlot())[1] ?? '00:00');
   let note = $state('');
   // Done, or skip this repetition (repeating reminders only): the series then keeps its rhythm.
   let skip = $state(false);
@@ -48,11 +66,13 @@
     const ctx = contextPet();
     fromFilter = ctx && c.petIds.includes(ctx) && c.petIds.length > 1 ? ctx : null;
     picked = fromFilter ? [fromFilter] : [...c.petIds];
-    dates = isFixed(c.schedule) ? pendingSlots(c, nowSlot()) : [];
+    dates = keepsDates(c) ? pendingSlots(c, nowSlot(), cardRemaining(c, $doneCounts!)) : [];
     ticked = [...dates];
   });
-  const fixed = $derived(!!card && isFixed(card.schedule));
-  const doses = $derived(!!card && isHourly(card.schedule));
+  const fixed = $derived(!!card && keepsDates(card));
+  const doses = $derived(!!card && isHourly(card));
+  // Times left (series that end after N times): when this is the last, the series ends.
+  const left = $derived(card ? cardRemaining(card, $doneCounts ?? new Map()) : Infinity);
 
   const toggle = (id: string) => (picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const fmt = (d: string) => formatDate(d, locale());
@@ -61,13 +81,15 @@
     const [d, time] = slotParts(s);
     return formatDate(d, locale(), opts) + (time ? ` · ${time}` : '');
   };
-  const dateOk = $derived(/^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today());
+  const timeOk = $derived(!doses || /^([01]\d|2[0-3]):[0-5]\d$/.test(time));
+  const dateOk = $derived(/^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today() && timeOk);
+  const actual = $derived(slotKey(date, doses ? time : null));
   const delay = $derived(card && dateOk ? daysBetween(card.nextDate, date) : 0);
-  const next = $derived(card && dateOk ? nextSlotAfter(card, card.nextDate, date) : null);
-  const planned = $derived(card ? nextSlotAfter(card, card.nextDate, null) : null);
+  const next = $derived(card && dateOk && left > 1 ? nextSlotAfter(card, slotOf(card), actual) : null);
+  const planned = $derived(card && left > 1 ? nextSlotAfter(card, slotOf(card), null) : null);
   // Fixed dates: unticked dates before the last ticked one end up skipped; later ones stay pending.
   const lastTicked = $derived([...ticked].sort().at(-1) ?? null);
-  const fixedNext = $derived(card && lastTicked ? nextSlotAfter(card, lastTicked, null) : null);
+  const fixedNext = $derived(card && lastTicked && left > dates.filter((d) => d <= lastTicked).length ? nextSlotAfter(card, lastTicked, null) : null);
   const counts = $derived.by(() => {
     const upTo = lastTicked ? dates.filter((d) => d <= lastTicked).length : 0;
     const done = skip ? 0 : ticked.length;
@@ -104,7 +126,7 @@
     try {
       if (fixed) await completeFixedReminders(card, picked, ticked, skip, note);
       else if (skip) await skipReminders(card, picked, note);
-      else await completeReminders(card, picked, date, note);
+      else await completeReminders(card, picked, actual, note);
       back(href.reminders);
     } catch {
       saveError = true;
@@ -133,7 +155,7 @@
     </div>
 
     <form onsubmit={onConfirm} novalidate>
-      {#if card.schedule.kind !== 'once'}
+      {#if card.recurrence}
         <div class="seg mode" role="group" aria-label={t('done.mode')}>
           <button type="button" aria-pressed={!skip} onclick={() => (skip = false)}>{t('done.modeDone')}</button>
           <button type="button" aria-pressed={skip} onclick={() => (skip = true)}>{t('done.modeSkip')}</button>
@@ -190,22 +212,30 @@
         {/if}
       {:else if skip}
         <div class="card shift date" role="status">
-          {planned ? t('done.skipNext', { date: fmt(card.nextDate), next: fmt(planned) }) : t('done.skipEnds', { date: fmt(card.nextDate) })}
+          {planned ? t('done.skipNext', { date: fmtSlot(slotOf(card)), next: fmtSlot(planned) }) : t('done.skipEnds', { date: fmtSlot(slotOf(card)) })}
         </div>
       {:else}
-      <label class="field date">
-        <span>{t('done.date')}</span>
-        <input class="input" type="date" max={today()} bind:value={date} aria-invalid={!dateOk} />
-        {#if !dateOk}<p class="msg-error">{t('done.dateFuture')}</p>{/if}
-      </label>
+      <div class:grid2={doses}>
+        <label class="field date">
+          <span>{t('done.date')}</span>
+          <input class="input" type="date" max={today()} bind:value={date} aria-invalid={!dateOk} />
+        </label>
+        {#if doses}
+          <label class="field">
+            <span>{t('done.time')}</span>
+            <input class="input" type="time" bind:value={time} aria-invalid={!timeOk} />
+          </label>
+        {/if}
+      </div>
+      {#if !dateOk}<p class="msg-error">{t(timeOk ? 'done.dateFuture' : 'remForm.timeRequired')}</p>{/if}
 
       {#if dateOk}
         <div class="card shift" role="status">
           <div class="delay" class:late={delay > 0}>{delayText(delay, t)}</div>
           {#if next}
-            <div>{next !== planned && planned ? t('done.nextShifted', { date: fmt(next), planned: fmt(planned) }) : t('done.next', { date: fmt(next) })}</div>
+            <div>{next !== planned && planned ? t('done.nextShifted', { date: fmtSlot(next), planned: fmtSlot(planned) }) : t('done.next', { date: fmtSlot(next) })}</div>
           {:else}
-            <div>{card.schedule.kind === 'once' ? t('done.onceEnds') : t('done.seriesEnds')}</div>
+            <div>{card.recurrence ? t('done.seriesEnds') : t('done.onceEnds')}</div>
           {/if}
         </div>
       {/if}

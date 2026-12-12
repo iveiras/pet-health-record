@@ -1,5 +1,5 @@
 <script lang="ts">
-  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x' | 'more' | 'scale' | 'idcard';
+  type Name = 'home' | 'calendar' | 'users' | 'settings' | 'back' | 'chevron' | 'share' | 'upload' | 'check' | 'alert' | 'undo' | 'clock' | 'edit' | 'plus' | 'camera' | 'trash' | 'archive' | 'grid' | 'paw' | 'funnel' | 'x' | 'more' | 'scale' | 'idcard' | 'repeat';
   let { name, size = 24 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -55,5 +55,7 @@
     <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="11" r="2.5" /><path d="M5.5 16.5c.8-1.6 2-2.5 3.5-2.5s2.7.9 3.5 2.5M14 10h4M14 13.5h3" />
   {:else if name === 'clock'}
     <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+  {:else if name === 'repeat'}
+    <path d="M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5" />
   {/if}
 </svg>

@@ -8,6 +8,8 @@ import type { ProcessedPhoto } from './image';
 import {
   completeCard,
   completeFixed,
+  completionCounts,
+  nowSlot,
   skipCard,
   planReminderSave,
   undoCompletion,
@@ -261,6 +263,9 @@ export async function addWeights(date: string, entries: { petId: string; kg: num
 
 export const remindersQuery = shared(async () => (await db.reminders.toArray()).filter((r) => !r.deletedAt));
 export const completionsQuery = shared(async () => (await db.completions.toArray()).filter((c) => !c.deletedAt));
+let counts: Readable<Map<string, number> | undefined> | undefined;
+/** Completions so far per reminder record (series that end after N times count them). */
+export const completionCountsQuery = () => (counts ??= derived(completionsQuery(), (l) => l && completionCounts(l)));
 
 /** The user's own reminder types, deleted ones included (a reminder may still show the name), by name. */
 export const reminderTypesQuery = shared(async () => (await db.reminderTypes.toArray()).sort((a, b) => a.name.localeCompare(b.name)));
@@ -332,36 +337,38 @@ export async function saveReminder(def: ReminderDef, petIds: string[], card: Rem
 }
 
 /** Marks the chosen pets of a card as done; returns the delay in days and the next date. */
-export async function completeReminders(card: ReminderCard, petIds: string[], date: string, note: string) {
+export async function completeReminders(card: ReminderCard, petIds: string[], actual: string, note: string) {
   [card, petIds] = plain([card, petIds]);
-  const done = completeCard(card, petIds, date, note);
   await db.transaction('rw', db.reminders, db.completions, async () => {
+    const done = completeCard(card, petIds, actual, note, await countsOf(card));
     await db.completions.bulkAdd(done.completions);
     await db.reminders.bulkPut(done.reminders);
   });
-  return done;
+}
+
+/** Completions so far of a card's records (series that end after N times count them). */
+async function countsOf(card: ReminderCard) {
+  return completionCounts(await db.completions.where('reminderId').anyOf(card.records.map((r) => r.id)).toArray());
 }
 
 /** Skips the next repetition of the chosen pets; the series keeps its rhythm. */
 export async function skipReminders(card: ReminderCard, petIds: string[], note: string) {
   [card, petIds] = plain([card, petIds]);
-  const skipped = skipCard(card, petIds, today(), note);
   await db.transaction('rw', db.reminders, db.completions, async () => {
+    const skipped = skipCard(card, petIds, today(), note, await countsOf(card));
     await db.completions.bulkAdd(skipped.completions);
     await db.reminders.bulkPut(skipped.reminders);
   });
-  return skipped;
 }
 
-/** Fixed-date series: marks the ticked dates as done (or skipped); see completeFixed. */
+/** Series that keep their dates: marks the ticked dates (or doses) as done, or skipped; see completeFixed. */
 export async function completeFixedReminders(card: ReminderCard, petIds: string[], ticked: string[], skip: boolean, note: string) {
   [card, petIds, ticked] = plain([card, petIds, ticked]);
-  const res = completeFixed(card, petIds, ticked, skip, note);
   await db.transaction('rw', db.reminders, db.completions, async () => {
+    const res = completeFixed(card, petIds, ticked, skip, note, nowSlot(), await countsOf(card));
     await db.completions.bulkAdd(res.completions);
     await db.reminders.bulkPut(res.reminders);
   });
-  return res;
 }
 
 /** Undoes completions (or skips): each reminder goes back to the date it had before. */

@@ -1,12 +1,12 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import PetTag from './PetTag.svelte';
-  import { reminderTypeNamesQuery } from '../data';
+  import { completionCountsQuery, reminderTypeNamesQuery } from '../data';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
   import { typeLabel } from '../reminderText';
   import { href } from '../router.svelte';
-  import { addDays, doseTimes, occurrences, today, type Pet, type ReminderCard } from '../schema';
+  import { addDays, cardRemaining, doseTimes, occurrences, today, type Pet, type ReminderCard } from '../schema';
 
   /**
    * Month view: a coloured dot per pet on each reminder date, including the expected repeats.
@@ -15,6 +15,7 @@
   let { cards, pets }: { cards: ReminderCard[]; pets: Map<string, Pet> } = $props();
 
   const typeNames = reminderTypeNamesQuery();
+  const counts = completionCountsQuery();
   const now = today();
   let month = $state(now.slice(0, 7)); // YYYY-MM
   let selected = $state(now);
@@ -36,8 +37,9 @@
     for (let d = first; d <= last; d = addDays(d, 1)) days.push(d);
     const byDay = new Map<string, Item[]>();
     for (const card of cards)
-      for (const date of occurrences(card, first, last))
-        byDay.set(date, [...(byDay.get(date) ?? []), { card, date, projected: card.schedule.kind === 'interval' && date !== card.nextDate }]);
+      for (const date of occurrences(card, first, last, cardRemaining(card, $counts ?? new Map())))
+        // Series that shift move when done late: their later dates are expected, not certain.
+        byDay.set(date, [...(byDay.get(date) ?? []), { card, date, projected: !!card.recurrence && card.onLate === 'shift' && date !== card.nextDate }]);
     // Monday-first grid: blank cells before the 1st.
     return { ym, lead: (new Date(first + 'T12:00:00Z').getUTCDay() + 6) % 7, days, byDay };
   }
@@ -124,9 +126,10 @@
   };
   /** Doses: the times of that day (from the next one on its first day). */
   const timesOf = (it: Item) => {
-    const s = it.card.schedule;
-    if (s.kind !== 'hourly') return it.card.time;
-    const all = doseTimes(s.every, it.card.time ?? '00:00');
+    const rec = it.card.recurrence;
+    if (rec?.unit !== 'hours') return it.card.time;
+    const all = doseTimes(rec.every, it.card.time ?? '00:00');
+    if (!all.length) return it.date === it.card.nextDate ? it.card.nextTime : '';
     return all.filter((x) => it.date !== it.card.nextDate || !it.card.nextTime || x >= it.card.nextTime).join(', ');
   };
 </script>
