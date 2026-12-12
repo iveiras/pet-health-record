@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import ConfirmDialog from '../lib/components/ConfirmDialog.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import PetToggles from '../lib/components/PetToggles.svelte';
+  import RecurrencePicker from '../lib/components/RecurrencePicker.svelte';
   import {
     completionsQuery,
     deleteReminderCard,
@@ -19,23 +21,27 @@
   import type { MessageKey } from '../lib/i18n/es';
   import { contextPet } from '../lib/petContext.svelte';
   import { doseCalendarUrls, googleCalendarUrl } from '../lib/gcal';
-  import { delayText, monthName, petNames, reminderSummary, weekdayName } from '../lib/reminderText';
+  import { delayText, doseText, petNames, recurrencePresets, reminderSummary, sameRecurrence } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
   import {
+    anchoredAt,
+    cardRemaining,
+    completionCounts,
     completionHistory,
+    defaultOnLate,
     doseTimes,
     firstSlot,
-    firstSlotOnOrAfter,
-    INTERVAL_UNITS,
-    isFixed,
-    slotKey,
-    slotParts,
+    keepsDates,
     REMINDER_TYPES,
     reminderCards,
+    ruleNext,
+    slotKey,
+    slotParts,
     today,
     type CompletionEntry,
+    type OnLate,
+    type Recurrence,
     type ReminderType,
-    type Schedule,
   } from '../lib/schema';
 
   /** `null` creates a reminder; otherwise any record id of the card being edited. */
@@ -58,9 +64,6 @@
   const started = $derived(history.length > 0);
 
   const BUILT_IN = REMINDER_TYPES.filter((x) => x !== 'other');
-  const FIXED = ['hourly', 'weekly', 'monthly', 'yearly'] as const;
-  const DOSE_CHOICES = [24, 12, 8, 6, 4] as const;
-  const MAX_DAY = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
   type Form = {
     name: string;
@@ -69,28 +72,20 @@
     newType: string | null; // a type of the user's own, created on saving
     notes: string;
     petIds: string[];
-    rep: 'once' | 'interval' | 'fixed';
-    every: string;
-    unit: (typeof INTERVAL_UNITS)[number];
-    fixed: (typeof FIXED)[number];
-    days: number[];
-    monthDay: string;
-    yearDay: string;
-    yearMonth: number;
-    doseEvery: number; // doses: every N hours, from the first dose (`time`)
+    allDay: boolean;
+    time: string; // the time of day, or the first dose (hours)
     startDate: string;
-    endDate: string; // '' = no end
-    timed: boolean;
-    time: string;
+    recurrence: Recurrence | null;
+    endDate: string | null;
+    endCount: number | null;
+    onLate: OnLate;
+    onLateChosen: boolean; // chosen by hand: a type change no longer sets it
     nextDate: string; // started series: the next date (changed with "Change")
-    nextTime: string; // started dose series: the time of the next dose
+    nextTime: string; // started hourly series: the time of the next dose
   };
   let form = $state<Form | null>(null);
   let fromFilter = $state<string | null>(null);
   let changeNext = $state(false);
-
-  const isoWeekday = (d: string) => ((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7) + 1;
-  const ymd = (d: string) => d.split('-').map(Number);
 
   // Fill once: from the card when editing; when creating, with the filtered pet already chosen.
   $effect(() => {
@@ -100,7 +95,6 @@
       const pre = ctx && petMap.has(ctx) ? ctx : null;
       fromFilter = pre;
       const d = today();
-      const [, m, day] = ymd(d);
       form = {
         name: '',
         type: 'vaccine',
@@ -108,25 +102,19 @@
         newType: null,
         notes: '',
         petIds: pre ? [pre] : [],
-        rep: 'interval',
-        every: '1',
-        unit: 'years',
-        fixed: 'weekly',
-        days: [isoWeekday(d)],
-        monthDay: String(day),
-        yearDay: String(day),
-        yearMonth: m,
-        doseEvery: 8,
-        startDate: d,
-        endDate: '',
-        timed: false,
+        allDay: true,
         time: '09:00',
+        startDate: d,
+        recurrence: null,
+        endDate: null,
+        endCount: null,
+        onLate: defaultOnLate('vaccine'),
+        onLateChosen: false,
         nextDate: d,
         nextTime: '09:00',
       };
     } else if (card) {
-      const s = card.schedule;
-      const [, m, day] = ymd(card.startDate);
+      const rec = card.recurrence && $state.snapshot(card.recurrence);
       form = {
         name: card.name,
         type: card.type,
@@ -134,19 +122,15 @@
         newType: null,
         notes: card.notes,
         petIds: [...card.petIds],
-        rep: s.kind === 'once' ? 'once' : s.kind === 'interval' ? 'interval' : 'fixed',
-        every: String(s.kind === 'interval' ? s.every : 1),
-        unit: s.kind === 'interval' ? s.unit : 'years',
-        fixed: isFixed(s) ? s.kind : 'weekly',
-        days: s.kind === 'weekly' ? [...s.days] : [isoWeekday(card.nextDate)],
-        monthDay: String(s.kind === 'monthly' ? s.day : s.kind === 'yearly' ? s.day : day),
-        yearDay: String(s.kind === 'yearly' ? s.day : s.kind === 'monthly' ? s.day : day),
-        yearMonth: s.kind === 'yearly' ? s.month : m,
-        doseEvery: s.kind === 'hourly' ? s.every : 8,
-        startDate: card.startDate,
-        endDate: card.endDate ?? '',
-        timed: !!card.time && s.kind !== 'hourly',
+        allDay: !card.time,
         time: card.time ?? '09:00',
+        startDate: card.startDate,
+        // A series that shifts shows its rule on the next date ("every year, on 9 December" once done on the 9th).
+        recurrence: rec && card.onLate === 'shift' ? anchoredAt(rec, card.nextDate) : rec,
+        endDate: card.endDate,
+        endCount: card.endCount,
+        onLate: card.onLate,
+        onLateChosen: true,
         nextDate: card.nextDate,
         nextTime: card.nextTime ?? card.time ?? '09:00',
       };
@@ -157,17 +141,21 @@
   const ownTypes = $derived(($userTypes ?? []).filter((x) => !x.deletedAt || x.id === card?.customTypeId));
   let addingType = $state(false);
   let newTypeName = $state('');
+  // What happens when late follows the type (treatments are skipped, the rest shift) until chosen by hand.
+  const followType = (ty: ReminderType) => form && !form.onLateChosen && (form.onLate = defaultOnLate(ty));
   function pickBuiltIn(ty: ReminderType) {
     if (!form) return;
     form.type = ty;
     form.customTypeId = null;
     form.newType = null;
+    followType(ty);
   }
   function pickOwn(id: string) {
     if (!form) return;
     form.type = 'other';
     form.customTypeId = id;
     form.newType = null;
+    followType('other');
   }
   function addType() {
     if (!form || !newTypeName.trim()) return;
@@ -178,6 +166,7 @@
       form.type = 'other';
       form.customTypeId = null;
       form.newType = name;
+      followType('other');
     }
     addingType = false;
     newTypeName = '';
@@ -206,49 +195,58 @@
     pickBuiltIn('vaccine');
   }
 
-  /* ─── Schedule and dates ─── */
-  const everyN = $derived(form ? Number(form.every) : NaN);
-  const monthDayN = $derived(form ? Number(form.monthDay) : NaN);
-  const yearDayN = $derived(form ? Number(form.yearDay) : NaN);
+  /* ─── When ─── */
   const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
   const isTime = (x: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
-  const dosing = $derived(form?.rep === 'fixed' && form.fixed === 'hourly');
-  const schedule = $derived.by((): Schedule | null => {
-    if (!form) return null;
-    if (form.rep === 'once') return { kind: 'once' };
-    if (form.rep === 'interval') return Number.isInteger(everyN) && everyN >= 1 && everyN <= 999 ? { kind: 'interval', every: everyN, unit: form.unit } : null;
-    if (form.fixed === 'hourly') return isTime(form.time) ? { kind: 'hourly', every: form.doseEvery } : null;
-    if (form.fixed === 'weekly') return form.days.length ? { kind: 'weekly', days: [...form.days].sort() } : null;
-    if (form.fixed === 'monthly') return Number.isInteger(monthDayN) && monthDayN >= 1 && monthDayN <= 31 ? { kind: 'monthly', day: monthDayN } : null;
-    return Number.isInteger(yearDayN) && yearDayN >= 1 && yearDayN <= MAX_DAY[form.yearMonth - 1] ? { kind: 'yearly', month: form.yearMonth, day: yearDayN } : null;
+  const hourly = $derived(form?.recurrence?.unit === 'hours');
+  // Every N hours is counted from a start time: never all day.
+  $effect(() => {
+    if (form && hourly && form.allDay) form.allDay = false;
   });
-  // When the series will be due once saved (a date, or a date and time for doses): fixed ones always fall on the schedule.
+  const startTime = $derived(form && !form.allDay && isTime(form.time) ? form.time : null);
+  // When the series will be due once saved (a date, or a date and time for hourly series).
   const nextSlot = $derived.by(() => {
-    if (!form || !schedule) return null;
+    if (!form) return null;
+    const rec = form.recurrence;
     const from = started ? form.nextDate : form.startDate;
     if (!isDate(from)) return null;
-    if (!started) return firstSlot(schedule, form.time, from);
-    if (!isFixed(schedule)) return from;
-    return firstSlotOnOrAfter(schedule, form.time, slotKey(from, dosing && isTime(form.nextTime) ? form.nextTime : null));
+    if (!started) return firstSlot({ recurrence: rec, time: startTime }, from);
+    const at = slotKey(from, hourly && isTime(form.nextTime) ? form.nextTime : null);
+    return rec && keepsDates(form) ? ruleNext(rec, card!.startDate, startTime, at, false) : at;
   });
-  const nextDate = $derived(nextSlot && slotParts(nextSlot)[0]);
-  const doseList = $derived(dosing && form && isTime(form.time) ? doseTimes(form.doseEvery, form.time) : []);
-  const toggleDay = (d: number) => form && (form.days = form.days.includes(d) ? form.days.filter((x) => x !== d) : [...form.days, d]);
+  // The repetitions offered are made from the date shown: the start, or the next date once started.
+  const refDate = $derived(form ? (started ? (nextSlot ? slotParts(nextSlot)[0] : form.nextDate) : form.startDate) : today());
+  // The repetition follows the date, as in Google Calendar: a usual one ("every week on Saturday")
+  // moves to the new date's day. In a series that shifts the day only says where it is now, so any
+  // rule moves with the date.
+  let lastRef: string | null = null;
+  $effect(() => {
+    const ref = refDate;
+    if (!form || !isDate(ref)) return;
+    const prev = lastRef;
+    lastRef = ref;
+    const rec = untrack(() => (form?.recurrence ? $state.snapshot(form.recurrence) : null));
+    if (!prev || prev === ref || !rec) return;
+    const i = recurrencePresets(prev).findIndex((p) => sameRecurrence(p, rec));
+    if (i >= 0) form.recurrence = recurrencePresets(ref)[i];
+    else if (untrack(() => form!.onLate) === 'shift') form.recurrence = anchoredAt(rec, ref);
+  });
+  const doseList = $derived(hourly && form?.recurrence && startTime ? doseTimes(form.recurrence.every, startTime) : []);
+  const counts = $derived(completionCounts($completions ?? []));
 
   let submitted = $state(false);
   let saving = $state(false);
   let saveError = $state(false);
   const errors = $derived.by(() => {
     if (!form) return {};
-    const fixedError = form.rep !== 'fixed' ? null : form.fixed === 'weekly' ? 'remForm.daysRequired' : 'remForm.dayInvalid';
+    const next = nextSlot && slotParts(nextSlot)[0];
     return {
       name: !form.name.trim() ? 'remForm.nameRequired' : null,
       customType: form.type === 'other' && !form.customTypeId && !form.newType ? 'remForm.customTypeRequired' : null,
       pets: !form.petIds.length ? 'remForm.petsRequired' : null,
-      schedule: !schedule && !dosing ? (form.rep === 'interval' ? 'remForm.everyInvalid' : fixedError) : null,
       date: !isDate(started ? form.nextDate : form.startDate) ? 'remForm.dateRequired' : null,
-      end: form.rep !== 'once' && form.endDate && nextDate && nextDate > form.endDate ? 'remForm.endTooEarly' : null,
-      time: (form.timed || dosing) && !isTime(form.time) ? 'remForm.timeRequired' : null,
+      end: form.recurrence && form.endDate && next && next > form.endDate ? 'remForm.endTooEarly' : null,
+      time: (!form.allDay || hourly) && !isTime(form.time) ? 'remForm.timeRequired' : null,
     } as Record<string, MessageKey | null>;
   });
   const valid = $derived(Object.values(errors).every((e) => !e));
@@ -256,7 +254,7 @@
   async function onSave(e: SubmitEvent) {
     e.preventDefault();
     submitted = true;
-    if (!form || !valid || !schedule || !nextSlot) return;
+    if (!form || !valid || !nextSlot) return;
     saving = true;
     saveError = false;
     try {
@@ -267,10 +265,12 @@
           type: f.type,
           customTypeId: f.customTypeId,
           notes: f.notes,
-          schedule: $state.snapshot(schedule) as Schedule,
+          recurrence: f.recurrence,
+          onLate: f.onLate,
           startDate: started ? card!.startDate : f.startDate,
-          endDate: f.rep !== 'once' && f.endDate ? f.endDate : null,
-          time: f.timed || dosing ? f.time : null,
+          endDate: f.endDate,
+          endCount: f.endCount,
+          time: f.allDay ? null : f.time,
           nextDate: slotParts(nextSlot)[0],
           nextTime: slotParts(nextSlot)[1],
         },
@@ -315,10 +315,13 @@
     if (!card) return [];
     const title = `${card.name} · ${petNames(card.petIds, petMap, locale())}`;
     const details = [reminderSummary(card, t, locale(), $typeNames ?? new Map()), card.notes].filter(Boolean).join('\n');
-    const s = card.schedule;
-    if (s.kind === 'hourly')
-      return doseCalendarUrls({ title, date: card.nextDate, time: card.nextTime ?? card.time ?? '00:00', first: card.time ?? '00:00', every: s.every, details, endDate: card.endDate });
-    return [{ time: null, url: googleCalendarUrl({ title, date: card.nextDate, time: card.time, details, schedule: s, endDate: card.endDate }) }];
+    const rec = card.recurrence;
+    const left = cardRemaining(card, counts);
+    if (rec?.unit === 'hours')
+      return doseCalendarUrls({ title, date: card.nextDate, time: card.nextTime ?? card.time ?? '00:00', first: card.time ?? '00:00', every: rec.every, details, endDate: card.endDate, count: left });
+    // The event starts at the next date, so the rule must fall on it (a series that shifts may have moved).
+    const recurrence = rec && card.onLate === 'shift' ? anchoredAt(rec, card.nextDate) : rec;
+    return [{ time: null, url: googleCalendarUrl({ title, date: card.nextDate, time: card.time, details, recurrence, endDate: card.endDate, count: left }) }];
   });
 </script>
 
@@ -383,166 +386,93 @@
         {#if elsewhere.length}<p class="note">{t(elsewhere.length === 1 ? 'remForm.otherDates1' : 'remForm.otherDates', { names: petNames(elsewhere, petMap, locale()) })}</p>{/if}
       </div>
 
+      <!-- When: as in Google Calendar, a date (all day or at a time) that may repeat. -->
       <div class="field">
-        <span id="rep-label">{t('remForm.repetition')}</span>
-        <div class="seg" role="group" aria-labelledby="rep-label">
-          <button type="button" aria-pressed={form.rep === 'once'} onclick={() => form && (form.rep = 'once')}>{t('remForm.repOnce')}</button>
-          <button type="button" aria-pressed={form.rep === 'interval'} onclick={() => form && (form.rep = 'interval')}>{t('remForm.repInterval')}</button>
-          <button type="button" aria-pressed={form.rep === 'fixed'} onclick={() => form && (form.rep = 'fixed')}>{t('remForm.repFixed')}</button>
-        </div>
-      </div>
-
-      {#if form.rep === 'interval'}
-        <div class="grid2">
-          <label class="field">
-            <span>{t('remForm.every')}</span>
-            <input class="input" bind:value={form.every} inputmode="numeric" maxlength="3" aria-invalid={submitted && !!errors.schedule} />
-          </label>
-          <label class="field">
-            <span>{t('remForm.unit')}</span>
-            <select class="input" bind:value={form.unit}>
-              {#each INTERVAL_UNITS as u (u)}<option value={u}>{t(`unit.${u}` as MessageKey)}</option>{/each}
-            </select>
-          </label>
-        </div>
-        {#if submitted && errors.schedule}<p class="msg-error up">{t(errors.schedule)}</p>{/if}
-        <p class="note up">{t('remForm.intervalHint')}</p>
-      {:else if form.rep === 'fixed'}
-        <div class="seg kinds" role="group" aria-label={t('remForm.fixedKind')}>
-          {#each FIXED as k (k)}
-            <button type="button" aria-pressed={form.fixed === k} onclick={() => form && (form.fixed = k)}>{t(`remForm.${k}` as MessageKey)}</button>
-          {/each}
-        </div>
-        {#if form.fixed === 'hourly'}
-          <!-- Doses: every N hours from the first dose, the same clock times every day. -->
-          <div class="grid2">
-            <label class="field">
-              <span>{t('remForm.every')}</span>
-              <select class="input" bind:value={form.doseEvery}>
-                {#each DOSE_CHOICES as h (h)}<option value={h}>{h === 24 ? t('remForm.hours24') : t('remForm.hoursN', { n: h })}</option>{/each}
-              </select>
-            </label>
-            <label class="field">
-              <span>{t('remForm.firstDose')}</span>
-              <input class="input" type="time" bind:value={form.time} aria-invalid={submitted && !!errors.time} />
-            </label>
+        <span id="when-label">{t('remForm.when')}</span>
+        <div class="when card" role="group" aria-labelledby="when-label">
+          <div class="when-row">
+            <Icon name="clock" size={22} />
+            <span id="allday-label" class="grow">{t('remForm.allDay')}</span>
+            <button
+              type="button"
+              role="switch"
+              class="switch"
+              aria-checked={form.allDay}
+              aria-labelledby="allday-label"
+              disabled={hourly}
+              onclick={() => form && (form.allDay = !form.allDay)}
+            ></button>
           </div>
-          {#if submitted && errors.time}<p class="msg-error up">{t(errors.time)}</p>{/if}
-          {#if doseList.length > 1}<p class="note up doses">{t('remForm.doseTimes', { times: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(doseList) })}</p>{/if}
-        {:else if form.fixed === 'weekly'}
-          <div class="field">
-            <span id="days-label">{t('remForm.weekdays')}</span>
-            <div class="weekdays" role="group" aria-labelledby="days-label">
-              {#each [1, 2, 3, 4, 5, 6, 7] as d (d)}
-                <button type="button" aria-pressed={form.days.includes(d)} aria-label={weekdayName(d, locale())} onclick={() => toggleDay(d)}>
-                  {weekdayName(d, locale(), 'narrow')}
-                </button>
-              {/each}
+          {#if started}
+            <div class="when-row muted">
+              <span class="pad"></span><span class="grow">{t('remForm.started', { date: fmt(card!.startDate) })}</span>
             </div>
-          </div>
-        {:else if form.fixed === 'monthly'}
-          <div class="month-day">
-            <label class="field">
-              <span>{t('remForm.dayOfMonth')}</span>
-              <input class="input" bind:value={form.monthDay} inputmode="numeric" maxlength="2" aria-invalid={submitted && !!errors.schedule} />
-            </label>
-            <span class="of">{t('remForm.ofEachMonth')}</span>
-          </div>
-          {#if monthDayN > 28 && monthDayN <= 31}<p class="note up">{t('remForm.lastDayHint', { d: monthDayN })}</p>{/if}
-        {:else}
-          <div class="grid2">
-            <label class="field">
-              <span>{t('remForm.day')}</span>
-              <input class="input" bind:value={form.yearDay} inputmode="numeric" maxlength="2" aria-invalid={submitted && !!errors.schedule} />
-            </label>
-            <label class="field">
-              <span>{t('remForm.month')}</span>
-              <select class="input" bind:value={form.yearMonth}>
-                {#each MAX_DAY as _, i (i)}<option value={i + 1}>{monthName(i + 1, locale())}</option>{/each}
-              </select>
-            </label>
-          </div>
-          {#if form.yearMonth === 2 && yearDayN === 29}<p class="note up">{t('remForm.lastDayHint', { d: 29 })}</p>{/if}
-        {/if}
-        {#if submitted && errors.schedule}<p class="msg-error up">{t(errors.schedule)}</p>{/if}
-        <p class="note up">{t(dosing ? 'remForm.doseHint' : 'remForm.fixedHint')}</p>
-      {/if}
-
-      <div class:grid2={form.rep !== 'once'} class="dates">
-        {#if started}
-          <div class="field">
-            <span>{t('remForm.startDate')}</span>
-            <span class="started">{t('remForm.started', { date: fmt(card!.startDate) })}</span>
-          </div>
-        {:else}
-          <label class="field">
-            <span>{t(form.rep === 'once' ? 'remForm.date' : 'remForm.startDate')}</span>
-            <input class="input" type="date" bind:value={form.startDate} aria-invalid={submitted && !!errors.date} />
-          </label>
-        {/if}
-        {#if form.rep !== 'once'}
-          <label class="field">
-            <span>{t('remForm.endDate')}</span>
-            <input class="input" type="date" bind:value={form.endDate} min={nextDate ?? undefined} aria-invalid={!!errors.end} />
-          </label>
+            {#if changeNext}
+              <div class="when-row">
+                <span class="pad"></span>
+                <input class="input grow" type="date" bind:value={form.nextDate} aria-label={t('remForm.nextDate')} aria-invalid={submitted && !!errors.date} />
+                {#if hourly && doseList.length}
+                  <select class="input clock" bind:value={form.nextTime} aria-label={t('remForm.nextDose')}>
+                    {#each doseList as x (x)}<option value={x}>{x}</option>{/each}
+                  </select>
+                {:else if hourly}
+                  <input class="input clock" type="time" bind:value={form.nextTime} aria-label={t('remForm.nextDose')} />
+                {/if}
+              </div>
+            {:else}
+              <div class="when-row">
+                <span class="pad"></span>
+                <span class="grow">{t('remForm.nextLabel')}: <strong>{nextSlot ? fmtSlot(nextSlot) : '—'}</strong></span>
+                <button type="button" class="link" onclick={() => (changeNext = true)}>{t('remForm.change')}</button>
+              </div>
+            {/if}
+            {#if !form.allDay}
+              <div class="when-row">
+                <span class="pad"></span>
+                <span class="grow">{t(hourly ? 'remForm.firstDose' : 'remForm.time')}</span>
+                <input class="input clock" type="time" bind:value={form.time} aria-label={t(hourly ? 'remForm.firstDose' : 'remForm.time')} aria-invalid={submitted && !!errors.time} />
+              </div>
+            {/if}
+          {:else}
+            <div class="when-row">
+              <span class="pad"></span>
+              <input class="input grow" type="date" bind:value={form.startDate} aria-label={t('remForm.date')} aria-invalid={submitted && !!errors.date} />
+              {#if !form.allDay}
+                <input class="input clock" type="time" bind:value={form.time} aria-label={t(hourly ? 'remForm.firstDose' : 'remForm.time')} aria-invalid={submitted && !!errors.time} />
+              {/if}
+            </div>
+          {/if}
+          <RecurrencePicker
+            bind:recurrence={form.recurrence}
+            bind:endDate={form.endDate}
+            bind:endCount={form.endCount}
+            {refDate}
+            time={startTime}
+            sub={hourly && form.recurrence && startTime && form.recurrence.every < 24 ? t('remForm.doseTimes', { times: doseText(form.recurrence.every, startTime, t, locale()) }) : ''}
+            onhours={() => form && (form.allDay = false)}
+          />
+        </div>
+        {#if submitted && errors.date}<p class="msg-error">{t(errors.date)}</p>{/if}
+        {#if submitted && errors.time}<p class="msg-error">{t(errors.time)}</p>{/if}
+        {#if errors.end}<p class="msg-error">{t(errors.end)}</p>{/if}
+        {#if !started && nextSlot && nextSlot !== form.startDate}
+          <p class="note">{t(hourly ? 'remForm.firstDoseOn' : 'remForm.firstDate', { date: fmtSlot(nextSlot) })}</p>
+        {:else if started && changeNext && nextSlot && nextSlot !== slotKey(form.nextDate, hourly ? form.nextTime : null)}
+          <p class="note">{t(hourly ? 'remForm.firstDoseOn' : 'remForm.firstDate', { date: fmtSlot(nextSlot) })}</p>
         {/if}
       </div>
-      {#if submitted && errors.date && !started}<p class="msg-error up">{t(errors.date)}</p>{/if}
-      {#if errors.end}<p class="msg-error up">{t(errors.end)}</p>{/if}
-      {#if !started && nextSlot && (dosing || nextSlot !== form.startDate)}
-        <p class="note up">{t(dosing ? 'remForm.firstDoseOn' : 'remForm.firstDate', { date: fmtSlot(nextSlot) })}</p>
-      {/if}
-      {#if form.rep !== 'once'}
-        {#if form.endDate}
-          <button type="button" class="link up" onclick={() => form && (form.endDate = '')}>{t('remForm.removeEnd')}</button>
-        {:else}
-          <p class="note up">{t('remForm.noEnd')}</p>
-        {/if}
-      {/if}
 
-      {#if started}
-        {#if changeNext}
-          <div class:grid2={dosing} class="next">
-            <label class="field">
-              <span>{t('remForm.nextDate')}</span>
-              <input class="input" type="date" bind:value={form.nextDate} aria-invalid={submitted && !!errors.date} />
-            </label>
-            {#if dosing}
-              <label class="field">
-                <span>{t('remForm.nextDose')}</span>
-                <select class="input" bind:value={form.nextTime}>
-                  {#each doseList as x (x)}<option value={x}>{x}</option>{/each}
-                </select>
-              </label>
-            {/if}
-          </div>
-          {#if submitted && errors.date}<p class="msg-error up">{t(errors.date)}</p>{/if}
-          {#if nextSlot && nextSlot !== slotKey(form.nextDate, dosing ? form.nextTime : null)}
-            <p class="note up">{t(dosing ? 'remForm.firstDoseOn' : 'remForm.firstDate', { date: fmtSlot(nextSlot) })}</p>
-          {/if}
-        {:else}
-          <div class="next-row next">
-            <span>{t('remForm.nextLabel')}: <strong>{nextSlot ? fmtSlot(nextSlot) : '—'}</strong></span>
-            <button type="button" class="link" onclick={() => (changeNext = true)}>{t('remForm.change')}</button>
-          </div>
-        {/if}
-      {/if}
-
-      {#if !dosing}
+      {#if form.recurrence}
         <div class="field">
-          <span id="time-label">{t('remForm.time')}</span>
-          <div class="seg" role="group" aria-labelledby="time-label">
-            <button type="button" aria-pressed={!form.timed} onclick={() => form && (form.timed = false)}>{t('remForm.allDay')}</button>
-            <button type="button" aria-pressed={form.timed} onclick={() => form && (form.timed = true)}>{t('remForm.atTime')}</button>
+          <span id="late-label">{t('late.title')}</span>
+          <div class="late card" role="radiogroup" aria-labelledby="late-label">
+            {#each ['skip', 'shift'] as const as v (v)}
+              <button type="button" role="radio" aria-checked={form.onLate === v} onclick={() => form && ((form.onLate = v), (form.onLateChosen = true))}>
+                <span class="dot"></span>{t(`late.${v}`)}
+              </button>
+            {/each}
           </div>
         </div>
-        {#if form.timed}
-          <label class="field time">
-            <span class="sr-only">{t('remForm.time')}</span>
-            <input class="input" type="time" bind:value={form.time} aria-invalid={submitted && !!errors.time} />
-            {#if submitted && errors.time}<p class="msg-error">{t(errors.time)}</p>{/if}
-          </label>
-        {/if}
       {/if}
 
       <label class="field">
@@ -585,7 +515,7 @@
       {#if history.length}
         <h2 class="section">{t('remForm.history')}</h2>
         <ul class="list history">
-          {#each history as h (h.date + h.scheduledDate + h.skipped)}
+          {#each history as h (h.completionIds[0])}
             <li class="row">
               <span>
                 <span class="label">{fmt(h.skipped || h.scheduledTime ? h.scheduledDate : h.date)}{h.scheduledTime ? ` · ${h.scheduledTime}` : ''}</span>
@@ -596,7 +526,7 @@
                   <span class="delay skipped">{t('remForm.skipped')}</span>
                 {:else}
                   <!-- Fixed dates are marked on their own day: "Done" says it better than "On time". -->
-                  <span class="delay" class:late={h.delayDays > 0}>{h.delayDays === 0 && isFixed(card.schedule) ? t('done.dateDone') : delayText(h.delayDays, t)}</span>
+                  <span class="delay" class:late={h.delayDays > 0}>{h.delayDays === 0 && keepsDates(card) ? t('done.dateDone') : delayText(h.delayDays, t)}</span>
                 {/if}
                 {#if h.undoable}
                   <button type="button" class="link" onclick={() => ((undoing = h), (undoOpen = true))}>{t('remForm.undo')}</button>
@@ -682,67 +612,105 @@
     gap: 6px;
     margin: 0 0 8px;
   }
-  .up {
-    margin: -8px 0 14px;
-  }
-  .kinds {
-    margin-bottom: 14px;
-  }
-  .weekdays {
-    display: flex;
-    gap: 6px;
-  }
-  .weekdays button {
-    flex: 1;
-    min-width: 0;
-    height: 44px;
+  .when {
     padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 50%;
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-weight: 700;
-    text-transform: uppercase;
+    overflow: hidden;
   }
-  .weekdays button[aria-pressed='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent);
-  }
-  .month-day {
-    display: flex;
-    align-items: flex-end;
-    gap: 10px;
-  }
-  .month-day .field {
-    width: 120px;
-  }
-  .of {
-    min-height: 48px;
+  .when-row {
     display: flex;
     align-items: center;
-    margin-bottom: 14px;
+    gap: 12px;
+    min-height: 56px;
+    padding: 6px 14px;
   }
-  .started {
-    min-height: 48px;
-    display: flex;
-    align-items: center;
+  .when-row + .when-row {
+    border-top: 1px solid var(--border);
+  }
+  .when-row > :global(svg) {
+    color: var(--muted);
+    flex: none;
+  }
+  .when-row.muted {
     color: var(--muted);
   }
-  .next-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    min-height: 48px;
-    padding: 0 14px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface);
-    margin-bottom: 14px;
+  .pad {
+    width: 22px;
+    flex: none;
   }
-  .time {
-    max-width: 180px;
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .when .input {
+    min-height: 44px;
+  }
+  .clock {
+    flex: 0 0 116px;
+  }
+  .switch {
+    position: relative;
+    width: 48px;
+    height: 28px;
+    flex: none;
+    border: 0;
+    border-radius: 999px;
+    background: var(--border-strong, var(--muted));
+    padding: 0;
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--surface);
+    transition: left 0.15s;
+  }
+  .switch[aria-checked='true'] {
+    background: var(--accent);
+  }
+  .switch[aria-checked='true']::after {
+    left: 23px;
+  }
+  .switch:disabled {
+    opacity: 0.5;
+  }
+  .late {
+    padding: 0;
+    overflow: hidden;
+  }
+  .late [role='radio'] {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 52px;
+    padding: 0 14px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+  }
+  .late [role='radio'] + [role='radio'] {
+    border-top: 1px solid var(--border);
+  }
+  .late .dot {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    box-sizing: border-box;
+    border: 2px solid var(--muted);
+    border-radius: 50%;
+  }
+  .late [aria-checked='true'] {
+    font-weight: 700;
+  }
+  .late [aria-checked='true'] .dot {
+    border-color: var(--accent);
+    background: radial-gradient(var(--accent) 0 5px, transparent 6px);
   }
   select.input {
     appearance: auto;

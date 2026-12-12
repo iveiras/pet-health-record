@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 const SAMPLE_1 = readFileSync(new URL('../samples/schema-1.json', import.meta.url), 'utf8');
 /** A real export made with schema 2 (fixed dates, own types incl. one named "Medicación"). */
 const SAMPLE_2 = readFileSync(new URL('../samples/schema-2.json', import.meta.url), 'utf8');
+/** A real export made with schema 3 (doses every N hours, the Treatment type, every kind of schedule). */
+const SAMPLE_3 = readFileSync(new URL('../samples/schema-3.json', import.meta.url), 'utf8');
 
 // Stores of the database at version 1, as released.
 const V1_STORES = {
@@ -51,17 +53,18 @@ describe('schema 1 → 2', async () => {
 
     const byName = (n: string) => tables.reminders.filter((x) => x.name === n);
     // Done on 4 Aug (scheduled 1 Aug), then skipped: the series started on 1 Aug, for both dogs.
-    expect(byName('Collar antiparasitario').map((x) => [x.customTypeId, x.startDate, x.schedule])).toEqual([
-      [collarType.id, '2026-08-01', { kind: 'interval', every: 4, unit: 'months' }],
-      [collarType.id, '2026-08-01', { kind: 'interval', every: 4, unit: 'months' }],
+    const every4 = { unit: 'months', every: 4, day: 4 }; // its day: that of the next date (4 Apr)
+    expect(byName('Collar antiparasitario').map((x) => [x.customTypeId, x.startDate, x.recurrence, x.onLate])).toEqual([
+      [collarType.id, '2026-08-01', every4, 'shift'],
+      [collarType.id, '2026-08-01', every4, 'shift'],
     ]);
     // A group split over two dates shares the earliest start.
     expect(byName('Vacuna anual (polivalente)').map((x) => [x.startDate, x.nextDate]).sort()).toEqual([
       ['2026-12-01', '2026-12-01'],
       ['2026-12-01', '2027-12-09'],
     ]);
-    expect(byName('Revisión dental')[0]).toMatchObject({ schedule: { kind: 'once' }, startDate: '2026-12-20', customTypeId: null });
-    expect(tables.reminders.every((x) => x.endDate === null && x.time === null && !('repeat' in x) && !('customType' in x))).toBe(true);
+    expect(byName('Revisión dental')[0]).toMatchObject({ recurrence: null, onLate: 'shift', startDate: '2026-12-20', customTypeId: null });
+    expect(tables.reminders.every((x) => x.endDate === null && x.time === null && !('repeat' in x) && !('customType' in x) && !('schedule' in x))).toBe(true);
     expect(S.checkConsistency(tables).filter((p) => p.level === 'error')).toEqual([]);
   });
 
@@ -113,9 +116,9 @@ describe('schema 2 → 3', async () => {
     const r = await S.readFile(SAMPLE_2);
     if (!r.ok) throw new Error('not imported');
     const { tables } = r.file;
-    expect(r.file.schemaVersion).toBe(3);
+    expect(r.file.schemaVersion).toBe(S.SCHEMA_VERSION);
     const pill = tables.reminders.find((x) => x.name === 'Pastilla del corazón')!;
-    expect(pill).toMatchObject({ type: 'treatment', customTypeId: null, nextTime: null, schedule: { kind: 'weekly', days: [1, 3] }, time: '09:00' });
+    expect(pill).toMatchObject({ type: 'treatment', customTypeId: null, nextTime: null, recurrence: { unit: 'weeks', every: 1, days: [1, 3] }, onLate: 'skip', time: '09:00' });
     expect(pill.updatedAt).toBe(before.reminders.find((x: { id: string }) => x.id === pill.id).updatedAt);
     const medic = tables.reminderTypes.find((x) => x.name === 'Medicación')!;
     expect(medic.deletedAt).toBe(medic.updatedAt);
@@ -123,7 +126,7 @@ describe('schema 2 → 3', async () => {
     const collar = tables.reminderTypes.find((x) => x.name === 'Collar')!;
     expect(collar.deletedAt).toBeNull();
     expect(tables.reminders.filter((x) => x.name === 'Collar antiparasitario').every((x) => x.type === 'other' && x.customTypeId === collar.id)).toBe(true);
-    expect(tables.completions.every((c) => c.scheduledTime === null)).toBe(true);
+    expect(tables.completions.every((c) => c.scheduledTime === null && c.doneTime === null)).toBe(true);
     expect(S.checkConsistency(tables).filter((p) => p.level === 'error')).toEqual([]);
   });
 
@@ -153,5 +156,93 @@ describe('schema 2 → 3', async () => {
     expect(sortById(await S.db.reminders.toArray())).toEqual(sortById(imported.file.tables.reminders));
     expect(sortById(await S.db.completions.toArray())).toEqual(sortById(imported.file.tables.completions));
     expect(sortById(await S.db.reminderTypes.toArray())).toEqual(sortById(imported.file.tables.reminderTypes));
+  });
+});
+
+describe('schema 3 → 4', async () => {
+  const S = await import('../src/lib/schema');
+  const sortById = <T extends { id: string }>(l: T[]) => [...l].sort((x, y) => x.id.localeCompare(y.id));
+  const imported = async () => {
+    const r = await S.readFile(SAMPLE_3);
+    if (!r.ok) throw new Error('not imported');
+    return r.file;
+  };
+
+  it('turns each schedule into a repetition that behaves the same: intervals shift, fixed dates and doses keep their dates', async () => {
+    const before = JSON.parse(SAMPLE_3).tables;
+    const file = await imported();
+    expect(file.schemaVersion).toBe(4);
+    const { tables } = file;
+    const rows = tables.reminders
+      .map((x) => [x.name, x.nextDate, x.recurrence, x.onLate, x.endDate, x.endCount] as const)
+      .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+    expect(rows).toEqual([
+      ['Antibiótico', '2026-12-11', { unit: 'hours', every: 8 }, 'skip', '2026-12-16', null],
+      ['Arena', '2026-12-05', { unit: 'days', every: 10 }, 'shift', null, null],
+      ['Arena', '2026-12-05', { unit: 'days', every: 10 }, 'shift', null, null],
+      ['Cepillado', '2026-12-03', { unit: 'weeks', every: 3, days: [4] }, 'shift', null, null], // a Thursday
+      ['Collar antiparasitario', '2026-12-04', { unit: 'months', every: 4, day: 4 }, 'shift', '2027-12-31', null],
+      ['Collar antiparasitario', '2026-12-04', { unit: 'months', every: 4, day: 4 }, 'shift', '2027-12-31', null],
+      ['Pastilla del corazón', '2026-12-14', { unit: 'weeks', every: 1, days: [1, 3] }, 'skip', '2027-02-28', null],
+      ['Pienso (saco 12 kg)', '2026-12-31', { unit: 'months', every: 1, day: 31 }, 'skip', null, null],
+      ['Pienso (saco 12 kg)', '2026-12-31', { unit: 'months', every: 1, day: 31 }, 'skip', null, null],
+      ['Revisión dental', '2026-12-20', null, 'shift', null, null],
+      ['Vacuna anual (polivalente)', '2026-12-01', { unit: 'years', every: 1, month: 12, day: 1 }, 'shift', null, null],
+      ['Vacuna anual (polivalente)', '2027-12-09', { unit: 'years', every: 1, month: 12, day: 9 }, 'shift', null, null],
+      ['Vacuna de la rabia', '2027-01-01', { unit: 'years', every: 1, month: 1, day: 1 }, 'skip', null, null],
+    ]);
+    const doses = tables.reminders.find((x) => x.name === 'Antibiótico')!;
+    expect(doses).toMatchObject({ nextTime: '00:00', time: '08:00', type: 'treatment' });
+    for (const r of tables.reminders) {
+      expect('schedule' in r).toBe(false);
+      expect(r.updatedAt).toBe(before.reminders.find((x: { id: string }) => x.id === r.id).updatedAt);
+    }
+    expect(tables.completions).toHaveLength(9);
+    expect(tables.completions.every((c) => c.doneTime === null)).toBe(true);
+    expect(S.checkConsistency(tables).filter((p) => p.level === 'error')).toEqual([]);
+  });
+
+  it('keeps how each series moves on', async () => {
+    const { tables } = await imported();
+    const order = S.PREDEFINED_PETS.map((p) => p.id);
+    const card = (name: string) => S.reminderCards(tables.reminders, order).find((c) => c.name === name)!;
+    // Every 10 days, done 2 days late: 10 days from then.
+    expect(S.completeCard(card('Arena'), card('Arena').petIds, '2026-12-07').nextDate).toBe('2026-12-17');
+    // Mondays and Wednesdays: the dates gone by stay pending and never move.
+    expect(S.pendingSlots(card('Pastilla del corazón'), '2026-12-18')).toEqual(['2026-12-14', '2026-12-16']);
+    // Every 8 hours from 08:00: the dose after midnight is at 08:00.
+    const doses = card('Antibiótico');
+    expect(S.nextSlotAfter(doses, S.slotOf(doses), null)).toBe('2026-12-11T08:00');
+    // The 31st of each month, and the last day when there is none.
+    expect(S.occurrences(card('Pienso (saco 12 kg)'), '2027-01-01', '2027-03-31')).toEqual(['2027-01-31', '2027-02-28', '2027-03-31']);
+  });
+
+  it('gives both phones exactly the same records, so syncing them changes nothing', async () => {
+    const [a, b] = [await imported(), await imported()];
+    expect(S.canonical(a.tables)).toBe(S.canonical(b.tables));
+    const plan = S.planMerge(a.tables, b.tables, null);
+    expect(plan.conflicts).toEqual([]);
+    expect([plan.added, plan.updated]).toEqual([0, 0]);
+  });
+
+  it('upgrades the phone\'s own database from version 3', async () => {
+    S.db.close();
+    await Dexie.delete('pet-health-record');
+    const sample = JSON.parse(SAMPLE_3);
+    const old = new Dexie('pet-health-record');
+    old.version(1).stores(V1_STORES);
+    old.version(2).stores({ reminderTypes: 'id, updatedAt' });
+    old.version(3).stores({});
+    await old.open();
+    for (const [name, rows] of Object.entries(sample.tables as Record<string, unknown[]>)) if (rows.length) await old.table(name).bulkAdd(rows);
+    old.close();
+
+    await S.db.open();
+    const file = await imported();
+    const reminders = await S.db.reminders.toArray();
+    for (const r of reminders) expect(S.Reminder.safeParse(r).success).toBe(true);
+    expect(sortById(reminders)).toEqual(sortById(file.tables.reminders));
+    expect(sortById(await S.db.completions.toArray())).toEqual(sortById(file.tables.completions));
+    expect(sortById(await S.db.reminderTypes.toArray())).toEqual(sortById(file.tables.reminderTypes));
   });
 });

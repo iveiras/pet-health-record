@@ -1,21 +1,24 @@
 <script lang="ts">
   import PetTag from './PetTag.svelte';
   import { clock } from '../clock';
-  import { reminderTypeNamesQuery } from '../data';
+  import { completionCountsQuery, reminderTypeNamesQuery } from '../data';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
   import { dueText, reminderSummary } from '../reminderText';
   import { href } from '../router.svelte';
-  import { dueInfo, dueTime, pendingSlots, type Pet, type ReminderCard } from '../schema';
+  import { cardRemaining, dueInfo, dueTime, pendingSlots, type Pet, type ReminderCard } from '../schema';
 
   let { card, pets }: { card: ReminderCard; pets: Map<string, Pet> } = $props();
 
   const typeNames = reminderTypeNamesQuery();
+  const counts = completionCountsQuery();
+  // Series that end after N times: how many are left.
+  const left = $derived(card.endCount ? cardRemaining(card, $counts ?? new Map()) : null);
   const due = $derived(dueInfo(card.nextDate, dueTime(card), $clock));
   const overdue = $derived(due.bucket === 'overdue');
   const first = $derived(card.records[0].id);
   // Fixed dates (or doses) that went by without being marked are still pending.
-  const unmarked = $derived(overdue ? pendingSlots(card, $clock).length : 0);
+  const unmarked = $derived(overdue ? pendingSlots(card, $clock, left ?? Infinity).length : 0);
 </script>
 
 <article class="card reminder" class:overdue>
@@ -35,7 +38,11 @@
       <div class="due">{unmarked > 1 ? t('due.unmarked', { n: unmarked }) : dueText(due.days, t)}</div>
     </div>
   </div>
-  {#if card.endDate}<div class="until">{t('rem.until', { date: formatDate(card.endDate, locale()) })}</div>{/if}
+  {#if card.endDate}
+    <div class="until">{t('rem.until', { date: formatDate(card.endDate, locale()) })}</div>
+  {:else if card.endCount && left !== null}
+    <div class="until">{left === 1 ? t('rem.left1', { total: card.endCount }) : t('rem.left', { n: left, total: card.endCount })}</div>
+  {/if}
   <div class="actions">
     <a class="btn primary small" href={href.reminderDone(first)}>{t('rem.markDone')}</a>
     <a class="btn small" href={href.reminderEdit(first)}>{t('common.edit')}</a>
