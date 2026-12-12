@@ -6,21 +6,26 @@
   import { backupWarningDays, formatLongDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
+  import ReminderCalendar from '../lib/components/ReminderCalendar.svelte';
+  import { clock } from '../lib/clock';
   import { dueText } from '../lib/reminderText';
-  import { dueInfo, pendingDates, reminderCards } from '../lib/schema';
+  import { dueInfo, dueTime, pendingSlots, reminderCards } from '../lib/schema';
 
   const pets = petsQuery();
   const photos = photosQuery();
   const meta = metaQuery();
   const reminders = remindersQuery();
   const petMap = $derived(new Map(($pets ?? []).map((p) => [p.id, p])));
-  // Overdue and due within 7 days, for every pet (the overview is never filtered).
-  const soon = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)).filter((c) => dueInfo(c.nextDate).bucket !== 'later'));
+  // Every pet's reminders (the overview is never filtered): overdue and due within 7 days, then the calendar.
+  const cards = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)));
+  const soon = $derived(cards.filter((c) => dueInfo(c.nextDate, dueTime(c), $clock).bucket !== 'later'));
   const warnDays = $derived($meta ? backupWarningDays($meta.lastExport, $meta.firstRun) : null);
-  // Fixed dates gone by unmarked: "2 sin marcar" instead of how late the first one is.
-  const dueLabel = (c: (typeof soon)[number], days: number) => {
-    const n = days < 0 ? pendingDates(c).length : 0;
-    return n > 1 ? t('due.unmarked', { n }) : dueText(days, t);
+  // Fixed dates (or doses) gone by unmarked: "2 sin marcar" instead of how late the first one is.
+  const dueLabel = (c: (typeof soon)[number], late: boolean, days: number) => {
+    const n = late ? pendingSlots(c, $clock).length : 0;
+    if (n > 1) return t('due.unmarked', { n });
+    const time = dueTime(c);
+    return dueText(days, t) + (time && days <= 1 ? ` · ${time}` : '');
   };
 </script>
 
@@ -59,7 +64,7 @@
   {#if soon.length}
     <ul class="list upcoming">
       {#each soon as c (c.key)}
-        {@const days = dueInfo(c.nextDate).days}
+        {@const due = dueInfo(c.nextDate, dueTime(c), $clock)}
         <li>
           <a class="what" href={href.reminderEdit(c.records[0].id)}>
             <span class="name">{c.name}</span>
@@ -70,7 +75,7 @@
               {/each}
             </span>
           </a>
-          <span class="due" class:late={days < 0}>{dueLabel(c, days)}</span>
+          <span class="due" class:late={due.bucket === 'overdue'}>{dueLabel(c, due.bucket === 'overdue', due.days)}</span>
           <a class="done" href={href.reminderDone(c.records[0].id)} aria-label={`${t('rem.markDone')}: ${c.name}`}><Icon name="check" size={20} /></a>
         </li>
       {/each}
@@ -78,7 +83,9 @@
   {:else if $reminders}
     <p class="muted">{t('home.upcomingEmpty')}</p>
   {/if}
-  <a class="link-row" href={href.reminders}>{t('home.allReminders')}<Icon name="chevron" size={16} /></a>
+
+  <h2 class="section">{t('home.calendar')}</h2>
+  <ReminderCalendar {cards} pets={petMap} />
 </main>
 
 <style>

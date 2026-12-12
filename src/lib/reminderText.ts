@@ -1,6 +1,6 @@
 /** Wording for reminders: type, schedule, how far away, delays and lists of pet names. */
 import type { MessageKey } from './i18n/es';
-import type { Pet, Reminder, Schedule } from './schema';
+import { doseTimes, type Pet, type Reminder, type Schedule } from './schema';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -15,7 +15,7 @@ export const weekdayName = (d: number, locale: string, width: 'long' | 'short' |
 /** Month name (1-12) in the current language. */
 export const monthName = (m: number, locale: string) => new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, 1)));
 
-/** "una vez", "cada 4 semanas", "lunes y miércoles", "día 15 de cada mes", "cada 1 de enero". */
+/** "una vez", "cada 4 semanas", "lunes y miércoles", "día 15 de cada mes", "cada 1 de enero", "cada 8 horas". */
 export function scheduleText(s: Schedule, t: Translate, locale: string) {
   switch (s.kind) {
     case 'once':
@@ -31,17 +31,27 @@ export function scheduleText(s: Schedule, t: Translate, locale: string) {
       return t('schedule.yearly', {
         date: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, s.month - 1, s.day))),
       });
+    case 'hourly':
+      return s.every === 24 ? t('schedule.hourly24') : t('schedule.hourly', { n: s.every });
   }
 }
 
-/** The line under a reminder's name: "Vacuna · cada año", "Medicación · lunes y miércoles · 09:00". */
+/** The dose times of a day: "08:00, 16:00 y 00:00"; with more than four doses, "desde las 08:00". */
+export function doseText(every: number, first: string, t: Translate, locale: string) {
+  const times = doseTimes(every, first);
+  if (times.length > 4) return t('schedule.from', { time: first });
+  return new Intl.ListFormat(locale, { type: 'conjunction' }).format(times);
+}
+
+/** The line under a reminder's name: "Vacuna · cada año", "Tratamiento · lunes y miércoles · 09:00", "Tratamiento · cada 8 horas · 08:00, 16:00 y 00:00". */
 export function reminderSummary(
   r: Pick<Reminder, 'type' | 'customTypeId' | 'schedule' | 'time'>,
   t: Translate,
   locale: string,
   typeNames: Map<string, string>,
 ) {
-  return [typeLabel(r, t, typeNames), scheduleText(r.schedule, t, locale), r.time].filter(Boolean).join(' · ');
+  const when = r.schedule.kind === 'hourly' ? (r.schedule.every === 24 ? r.time : doseText(r.schedule.every, r.time ?? '00:00', t, locale)) : r.time;
+  return [typeLabel(r, t, typeNames), scheduleText(r.schedule, t, locale), when].filter(Boolean).join(' · ');
 }
 
 /** "hoy", "mañana", "en 5 días", "8 días de retraso". */

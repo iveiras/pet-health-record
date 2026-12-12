@@ -1,20 +1,21 @@
 <script lang="ts">
   import PetTag from './PetTag.svelte';
+  import { clock } from '../clock';
   import { reminderTypeNamesQuery } from '../data';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
   import { dueText, reminderSummary } from '../reminderText';
   import { href } from '../router.svelte';
-  import { dueInfo, pendingDates, type Pet, type ReminderCard } from '../schema';
+  import { dueInfo, dueTime, pendingSlots, type Pet, type ReminderCard } from '../schema';
 
   let { card, pets }: { card: ReminderCard; pets: Map<string, Pet> } = $props();
 
   const typeNames = reminderTypeNamesQuery();
-  const due = $derived(dueInfo(card.nextDate));
+  const due = $derived(dueInfo(card.nextDate, dueTime(card), $clock));
   const overdue = $derived(due.bucket === 'overdue');
   const first = $derived(card.records[0].id);
-  // Fixed dates that went by without being marked are still pending.
-  const unmarked = $derived(overdue ? pendingDates(card).length : 0);
+  // Fixed dates (or doses) that went by without being marked are still pending.
+  const unmarked = $derived(overdue ? pendingSlots(card, $clock).length : 0);
 </script>
 
 <article class="card reminder" class:overdue>
@@ -30,7 +31,7 @@
       </div>
     </div>
     <div class="when">
-      <div class="date">{formatDate(card.nextDate, locale(), { day: 'numeric', month: 'short' })}</div>
+      <div class="date">{formatDate(card.nextDate, locale(), { day: 'numeric', month: 'short' })}{card.nextTime ? ` · ${card.nextTime}` : ''}</div>
       <div class="due">{unmarked > 1 ? t('due.unmarked', { n: unmarked }) : dueText(due.days, t)}</div>
     </div>
   </div>

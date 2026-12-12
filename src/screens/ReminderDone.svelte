@@ -17,7 +17,7 @@
   import { contextPet } from '../lib/petContext.svelte';
   import { delayText, reminderSummary } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
-  import { daysBetween, isFixed, nextDateAfter, pendingDates, reminderCards, today, type ReminderCard } from '../lib/schema';
+  import { daysBetween, isFixed, isHourly, nextSlotAfter, nowSlot, pendingSlots, reminderCards, slotParts, today, type ReminderCard } from '../lib/schema';
 
   let { reminderId }: { reminderId: string } = $props();
 
@@ -36,7 +36,7 @@
   let note = $state('');
   // Done, or skip this repetition (repeating reminders only): the series then keeps its rhythm.
   let skip = $state(false);
-  // Fixed dates: the pending dates, all ticked to begin with.
+  // Fixed dates (or doses): the pending ones, all ticked to begin with.
   let dates = $state<string[]>([]);
   let ticked = $state<string[]>([]);
   $effect(() => {
@@ -48,20 +48,26 @@
     const ctx = contextPet();
     fromFilter = ctx && c.petIds.includes(ctx) && c.petIds.length > 1 ? ctx : null;
     picked = fromFilter ? [fromFilter] : [...c.petIds];
-    dates = isFixed(c.schedule) ? pendingDates(c) : [];
+    dates = isFixed(c.schedule) ? pendingSlots(c, nowSlot()) : [];
     ticked = [...dates];
   });
   const fixed = $derived(!!card && isFixed(card.schedule));
+  const doses = $derived(!!card && isHourly(card.schedule));
 
   const toggle = (id: string) => (picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const fmt = (d: string) => formatDate(d, locale());
+  /** A date, or a date and time for doses: "12 dic 2026 · 20:00". */
+  const fmtSlot = (s: string, opts?: Intl.DateTimeFormatOptions) => {
+    const [d, time] = slotParts(s);
+    return formatDate(d, locale(), opts) + (time ? ` · ${time}` : '');
+  };
   const dateOk = $derived(/^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today());
   const delay = $derived(card && dateOk ? daysBetween(card.nextDate, date) : 0);
-  const next = $derived(card && dateOk ? nextDateAfter(card, card.nextDate, date) : null);
-  const planned = $derived(card ? nextDateAfter(card, card.nextDate, null) : null);
+  const next = $derived(card && dateOk ? nextSlotAfter(card, card.nextDate, date) : null);
+  const planned = $derived(card ? nextSlotAfter(card, card.nextDate, null) : null);
   // Fixed dates: unticked dates before the last ticked one end up skipped; later ones stay pending.
   const lastTicked = $derived([...ticked].sort().at(-1) ?? null);
-  const fixedNext = $derived(card && lastTicked ? nextDateAfter(card, lastTicked, null) : null);
+  const fixedNext = $derived(card && lastTicked ? nextSlotAfter(card, lastTicked, null) : null);
   const counts = $derived.by(() => {
     const upTo = lastTicked ? dates.filter((d) => d <= lastTicked).length : 0;
     const done = skip ? 0 : ticked.length;
@@ -159,22 +165,28 @@
       {/if}
 
       {#if fixed}
-        <h2 class="section">{t('done.pendingDates')}</h2>
+        <h2 class="section">{t(doses ? 'done.pendingDoses' : 'done.pendingDates')}</h2>
         <div class="list checks">
           {#each dates as d (d)}
             <label class="check">
               <input type="checkbox" checked={ticked.includes(d)} onchange={() => tick(d)} />
               <span>
-                <span class="name">{formatDate(d, locale(), { weekday: 'long', day: 'numeric', month: 'short' })}</span>
+                <span class="name">{fmtSlot(d, { weekday: 'long', day: 'numeric', month: 'short' })}</span>
                 <span class="sub">{dateStatus(d)}</span>
               </span>
             </label>
           {/each}
         </div>
         {#if !ticked.length}
-          <p class="msg-error">{t('done.datesRequired')}</p>
+          <p class="msg-error">{t(doses ? 'done.dosesRequired' : 'done.datesRequired')}</p>
         {:else}
-          <div class="card shift date" role="status">{fixedNext ? t('done.fixedNext', { date: fmt(fixedNext) }) : t('done.seriesEnds')}</div>
+          <div class="card shift date" role="status">
+            {#if doses}
+              {fixedNext ? t('done.fixedNextDose', { date: fmtSlot(fixedNext) }) : t('done.seriesEndsDose')}
+            {:else}
+              {fixedNext ? t('done.fixedNext', { date: fmt(fixedNext) }) : t('done.seriesEnds')}
+            {/if}
+          </div>
         {/if}
       {:else if skip}
         <div class="card shift date" role="status">

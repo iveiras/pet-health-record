@@ -78,9 +78,9 @@ describe('deleting', () => {
     await saveWeight({ petId: dog.id, date: '2026-12-02', kg: 24.2, note: '' });
     await saveWeight({ petId: cat.id, date: '2026-12-02', kg: 4.4, note: '' });
     await setPhoto(dog.id, { mime: 'image/webp', data: 'AAAA', size: 512 });
-    const reminder = { ...S.newRecord(), petId: dog.id, groupId: null, type: 'vaccine' as const, customTypeId: null, name: 'Rabies', notes: '', schedule: { kind: 'once' as const }, startDate: '2027-01-01', endDate: null, time: null, nextDate: '2027-01-01', active: true };
+    const reminder = { ...S.newRecord(), petId: dog.id, groupId: null, type: 'vaccine' as const, customTypeId: null, name: 'Rabies', notes: '', schedule: { kind: 'once' as const }, startDate: '2027-01-01', endDate: null, time: null, nextDate: '2027-01-01', nextTime: null, active: true };
     await db.reminders.add(reminder);
-    await db.completions.add({ ...S.newRecord(), reminderId: reminder.id, date: '2026-01-01', scheduledDate: '2026-01-01', note: '', skipped: false });
+    await db.completions.add({ ...S.newRecord(), reminderId: reminder.id, date: '2026-01-01', scheduledDate: '2026-01-01', note: '', skipped: false, scheduledTime: null });
     const base = { ...S.newRecord(), mode: 'at_home' as const, sitterName: 'Ana', sitterContact: '', startDate: '2026-12-20', endDate: '2026-12-27', instructions: '', observations: '' };
     await db.sittings.bulkAdd([{ ...base, petIds: [dog.id, cat.id] }, { ...base, id: crypto.randomUUID(), petIds: [dog.id] }]);
   }

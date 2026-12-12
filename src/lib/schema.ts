@@ -6,6 +6,8 @@
  *  - 1 (8 Dec 2026): first release.
  *  - 2 (11 Dec 2026): reminder schedules (interval or fixed dates), start and end dates, time of
  *    day, and the user's own reminder types (table reminderTypes).
+ *  - 3 (12 Dec 2026): the Treatment reminder type, doses several times a day (schedule 'hourly',
+ *    reminders.nextTime, completions.scheduledTime).
  *
  *
  * Conventions
@@ -28,7 +30,7 @@ import Dexie, { type Table } from 'dexie';
 import { z } from 'zod';
 
 export const APP_ID = 'pet-health-record';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /* ───────────────────────── Primitives ───────────────────────── */
 const uuid = z.string().uuid();
@@ -54,7 +56,7 @@ export const Pet = z
     birthDate: date.nullable(),
     microchip: z.string().nullable(),
     allergies: text,
-    chronicMedication: text,
+    chronicMedication: text, // no longer edited: the profile shows Treatment reminders instead (kept so old data survives)
     theme: z.string().min(1), // palette id from themes.ts (PALETTE_ORDER), e.g. 'dog1' or 'teal'
     mealsPerDay: z.number().int().min(1).max(6), // used by the diet calendar
     order: z.number().int(),
@@ -75,8 +77,12 @@ export const WeightEntry = z
  *   year) that never move: a missed date stays pending and does not delay the next one.
  * A series starts on `startDate` and, with an `endDate`, has no dates after it.
  */
-export const REMINDER_TYPES = ['vaccine', 'antiparasitic', 'food', 'fecal_test', 'checkup', 'lab_test', 'other'] as const;
+export const REMINDER_TYPES = ['vaccine', 'antiparasitic', 'treatment', 'food', 'fecal_test', 'checkup', 'lab_test', 'other'] as const;
 export const INTERVAL_UNITS = ['days', 'weeks', 'months', 'years'] as const;
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/); // HH:MM, 24-hour clock
+/** Doses can be every 1, 2, 3, 4, 6, 8, 12 or 24 hours: the same clock times every day. */
+export const DOSE_HOURS = [24, 12, 8, 6, 4, 3, 2, 1] as const;
 
 export const Schedule = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('once') }).strict(),
@@ -86,6 +92,8 @@ export const Schedule = z.discriminatedUnion('kind', [
   // A day missing in a month (e.g. the 31st) falls on that month's last day.
   z.object({ kind: z.literal('monthly'), day: z.number().int().min(1).max(31) }).strict(),
   z.object({ kind: z.literal('yearly'), month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31) }).strict(),
+  // Doses every N hours from the series' `time` (first dose): fixed clock times, every day.
+  z.object({ kind: z.literal('hourly'), every: z.number().int().refine((n) => (DOSE_HOURS as readonly number[]).includes(n)) }).strict(),
 ]);
 
 /** The user's own reminder types ("Collar", "Medicación"…): kept, offered again and renamable. */
@@ -103,11 +111,9 @@ export const Reminder = z
     schedule: Schedule,
     startDate: date,
     endDate: date.nullable(), // null = no end
-    time: z
-      .string()
-      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
-      .nullable(), // HH:MM, or null for all day
+    time: hhmm.nullable(), // HH:MM, or null for all day; for doses, the first dose
     nextDate: date, // the next pending date (state, per pet)
+    nextTime: hhmm.nullable().default(null), // doses: the time of the next pending dose (schema 3)
     active: z.boolean(), // false once the series has no more dates
   })
   .strict();
@@ -122,6 +128,7 @@ export const Completion = z
     // A skipped repetition: nothing was done and the series keeps its rhythm. Added in phase 2;
     // older records have no field and read as false.
     skipped: z.boolean().default(false),
+    scheduledTime: hhmm.nullable().default(null), // doses: the time of the dose (schema 3)
   })
   .strict();
 
@@ -403,7 +410,8 @@ export type WeightEntry = z.infer<typeof WeightEntry>;
 export type Reminder = z.infer<typeof Reminder>;
 export type UserReminderType = z.infer<typeof UserReminderType>;
 export type Schedule = z.infer<typeof Schedule>;
-export type FixedSchedule = Extract<Schedule, { kind: 'weekly' | 'monthly' | 'yearly' }>;
+export type HourlySchedule = Extract<Schedule, { kind: 'hourly' }>;
+export type FixedSchedule = Extract<Schedule, { kind: 'weekly' | 'monthly' | 'yearly' | 'hourly' }>;
 export type Completion = z.infer<typeof Completion>;
 export type HistoryEntry = z.infer<typeof HistoryEntry>;
 export type DietVariant = z.infer<typeof DietVariant>;
@@ -466,6 +474,21 @@ db.version(2)
     const completions = await tx.table('completions').toArray();
     const out = MIGRATIONS[1]({ schemaVersion: 1, tables: { reminders, completions } }).tables;
     await tx.table('reminders').bulkPut(out.reminders);
+    await tx.table('reminderTypes').bulkPut(out.reminderTypes);
+  });
+
+// Schema 3: the Treatment type and doses several times a day (see MIGRATIONS[2]).
+db.version(3)
+  .stores({})
+  .upgrade(async (tx) => {
+    const tables = {
+      reminders: await tx.table('reminders').toArray(),
+      completions: await tx.table('completions').toArray(),
+      reminderTypes: await tx.table('reminderTypes').toArray(),
+    };
+    const out = MIGRATIONS[2]({ schemaVersion: 2, tables }).tables;
+    await tx.table('reminders').bulkPut(out.reminders);
+    await tx.table('completions').bulkPut(out.completions);
     await tx.table('reminderTypes').bulkPut(out.reminderTypes);
   });
 
@@ -573,8 +596,8 @@ export function addInterval(d: string, every: number, unit: 'days' | 'weeks' | '
 /* ───────────────────────── Rules: reminders ───────────────────────── */
 /** Completes a reminder: returns the completion and the updated reminder. */
 export function completeReminder(r: Reminder, actualDate: string, note = '') {
-  const completion: Completion = { ...newRecord(), reminderId: r.id, date: actualDate, scheduledDate: r.nextDate, note, skipped: false };
-  const next = nextDateAfter(r, r.nextDate, actualDate);
+  const completion: Completion = { ...newRecord(), reminderId: r.id, date: actualDate, scheduledDate: r.nextDate, note, skipped: false, scheduledTime: null };
+  const next = nextSlotAfter(r, r.nextDate, actualDate);
   const updated: Reminder = next ? touch({ ...r, nextDate: next }) : touch({ ...r, active: false });
   return { completion, updated, delayDays: daysBetween(r.nextDate, actualDate) };
 }
@@ -583,10 +606,44 @@ export function completeReminder(r: Reminder, actualDate: string, note = '') {
 const isoWeekday = (d: string) => ((toDate(d).getUTCDay() + 6) % 7) + 1; // 1 = Monday
 const lastDayOf = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate(); // m: 1-12
 const ymd = (y: number, m: number, d: number) => toIso(new Date(Date.UTC(y, m - 1, Math.min(d, lastDayOf(y, m)))));
-export const isFixed = (s: Schedule): s is FixedSchedule => s.kind === 'weekly' || s.kind === 'monthly' || s.kind === 'yearly';
+/** Dates (or doses) that never move: weekdays, day of the month, day of the year, doses every N hours. */
+export const isFixed = (s: Schedule): s is FixedSchedule => s.kind === 'weekly' || s.kind === 'monthly' || s.kind === 'yearly' || s.kind === 'hourly';
+export const isHourly = (s: Schedule): s is HourlySchedule => s.kind === 'hourly';
 
-/** Fixed schedules: the first date on or after `from`. */
+/*
+ * A "slot" is when a series is due: a date (YYYY-MM-DD), or for doses a date and time
+ * (YYYY-MM-DDTHH:MM). Slots of one series compare as text.
+ */
+export const slotKey = (date: string, time: string | null) => (time ? `${date}T${time}` : date);
+export const slotOf = (r: { nextDate: string; nextTime?: string | null }) => slotKey(r.nextDate, r.nextTime ?? null);
+export const slotParts = (k: string): [string, string | null] => [k.slice(0, 10), k.length > 10 ? k.slice(11, 16) : null];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** The phone's current date and time as a slot. */
+export const nowSlot = () => {
+  const n = new Date();
+  return slotKey(today(), `${pad2(n.getHours())}:${pad2(n.getMinutes())}`);
+};
+
+/** Clock times of the doses of a day, from the first dose every `every` hours, earliest first. */
+export function doseTimes(every: number, first: string): string[] {
+  const [h, m] = first.split(':').map(Number);
+  return Array.from({ length: Math.max(1, Math.round(24 / every)) }, (_, i) => (h * 60 + m + i * every * 60) % 1440)
+    .sort((a, b) => a - b)
+    .map((x) => `${pad2(Math.floor(x / 60))}:${pad2(x % 60)}`);
+}
+
+/** Fixed schedules: the first slot on or after `from` (a date, or a date and time for doses). */
+export function firstSlotOnOrAfter(s: FixedSchedule, time: string | null, from: string): string {
+  const [d, t] = slotParts(from);
+  if (s.kind !== 'hourly') return firstOnOrAfter(s, d);
+  const times = doseTimes(s.every, time ?? '00:00');
+  const same = times.find((x) => !t || x >= t);
+  return same ? slotKey(d, same) : slotKey(addDays(d, 1), times[0]);
+}
+
+/** Fixed schedules: the first date on or after `from` (any day has doses). */
 export function firstOnOrAfter(s: FixedSchedule, from: string): string {
+  if (s.kind === 'hourly') return from;
   if (s.kind === 'weekly') {
     for (let i = 0; i < 7; i++) {
       const d = addDays(from, i);
@@ -603,20 +660,34 @@ export function firstOnOrAfter(s: FixedSchedule, from: string): string {
   return here >= from ? here : ymd(y + 1, s.month, s.day);
 }
 
-/** First date of a new series (or of one whose start changes before it has been done). */
-export const firstDate = (s: Schedule, start: string) => (isFixed(s) ? firstOnOrAfter(s, start) : start);
+/** First slot of a new series (or of one whose start changes before it has been done); doses start at the first dose. */
+export const firstSlot = (s: Schedule, time: string | null, start: string) =>
+  isHourly(s) ? slotKey(start, time ?? '00:00') : isFixed(s) ? firstOnOrAfter(s, start) : start;
 
 /**
- * The date after `scheduled` once it is done on `actual` (or skipped): null when the series ends.
+ * The slot after `scheduled` once it is done on `actual` (or skipped): null when the series ends.
  * Interval series count from the actual date when done, from the scheduled one when skipped;
- * fixed ones never move.
+ * fixed ones (dates and doses) never move.
  */
-export function nextDateAfter(r: Pick<Reminder, 'schedule' | 'endDate'>, scheduled: string, actual: string | null): string | null {
+export function nextSlotAfter(r: Pick<Reminder, 'schedule' | 'endDate' | 'time'>, scheduled: string, actual: string | null): string | null {
   const s = r.schedule;
-  const next =
-    s.kind === 'once' ? null : s.kind === 'interval' ? addInterval(actual ?? scheduled, s.every, s.unit) : firstOnOrAfter(s, addDays(scheduled, 1));
-  return next && (!r.endDate || next <= r.endDate) ? next : null;
+  const [d, t] = slotParts(scheduled);
+  let next: string | null;
+  if (s.kind === 'once') next = null;
+  else if (s.kind === 'interval') next = addInterval(actual ?? d, s.every, s.unit);
+  else if (s.kind === 'hourly') {
+    const times = doseTimes(s.every, r.time ?? '00:00');
+    const later = times.find((x) => x > (t ?? ''));
+    next = later ? slotKey(d, later) : slotKey(addDays(d, 1), times[0]);
+  } else next = firstOnOrAfter(s, addDays(d, 1));
+  return next && (!r.endDate || slotParts(next)[0] <= r.endDate) ? next : null;
 }
+
+/** Writes a slot into a reminder: its next date and, for doses, time. */
+const atSlot = (r: Reminder, slot: string): Reminder => {
+  const [nextDate, nextTime] = slotParts(slot);
+  return { ...r, nextDate, nextTime };
+};
 
 /** Latest completed date per type (for the extended history summary). */
 export function lastDatesByType(reminders: Reminder[], completions: Completion[], petId: string) {
@@ -633,7 +704,9 @@ export function lastDatesByType(reminders: Reminder[], completions: Completion[]
 
 export type ReminderType = (typeof REMINDER_TYPES)[number];
 /** What the reminder form edits: shared by every pet of a group, except the next date. */
-export type ReminderDef = Pick<Reminder, 'name' | 'type' | 'customTypeId' | 'notes' | 'schedule' | 'startDate' | 'endDate' | 'time' | 'nextDate'>;
+export type ReminderDef = Pick<Reminder, 'name' | 'type' | 'customTypeId' | 'notes' | 'schedule' | 'startDate' | 'endDate' | 'time' | 'nextDate'> & {
+  nextTime?: string | null; // doses only
+};
 
 /**
  * A card of the reminders list: the active records of one group that share the same next date.
@@ -643,6 +716,7 @@ export type ReminderCard = {
   key: string;
   groupKey: string;
   nextDate: string;
+  nextTime: string | null; // doses: the time of the next dose
   records: Reminder[]; // one per pet, in the pets' order
   petIds: string[];
 } & Pick<Reminder, 'name' | 'type' | 'customTypeId' | 'notes' | 'schedule' | 'startDate' | 'endDate' | 'time'>;
@@ -657,11 +731,12 @@ export function reminderCards(reminders: Reminder[], petOrder: string[]): Remind
   for (const r of reminders) {
     if (r.deletedAt || !r.active || !rank.has(r.petId)) continue;
     const groupKey = r.groupId ?? r.id;
-    const key = `${groupKey}|${r.nextDate}`;
+    const key = `${groupKey}|${slotOf(r)}`;
     let c = cards.get(key);
     if (!c) {
       const { name, type, customTypeId, notes, schedule, startDate, endDate, time } = r;
-      c = { key, groupKey, nextDate: r.nextDate, records: [], petIds: [], name, type, customTypeId, notes, schedule, startDate, endDate, time };
+      const nextTime = r.nextTime ?? null;
+      c = { key, groupKey, nextDate: r.nextDate, nextTime, records: [], petIds: [], name, type, customTypeId, notes, schedule, startDate, endDate, time };
       cards.set(key, c);
     }
     c.records.push(r);
@@ -671,14 +746,22 @@ export function reminderCards(reminders: Reminder[], petOrder: string[]): Remind
     c.petIds = c.records.map((r) => r.petId);
   }
   return [...cards.values()].sort(
-    (a, b) => a.nextDate.localeCompare(b.nextDate) || (a.time ?? '').localeCompare(b.time ?? '') || a.name.localeCompare(b.name),
+    (a, b) => a.nextDate.localeCompare(b.nextDate) || (dueTime(a) ?? '').localeCompare(dueTime(b) ?? '') || a.name.localeCompare(b.name),
   );
 }
 
-/** Days until the date (negative when overdue) and the list section it belongs to. */
-export function dueInfo(nextDate: string, day = today()) {
+/** The time a card is due at: the next dose, or the series' time of day (null = all day). */
+export const dueTime = (c: { nextTime?: string | null; time: string | null }) => c.nextTime ?? c.time;
+
+/**
+ * Days until the date (negative when overdue) and the list section it belongs to. With a time,
+ * a reminder of today is overdue once that time has passed.
+ */
+export function dueInfo(nextDate: string, time: string | null = null, now = nowSlot()) {
+  const [day, clock] = slotParts(now);
   const days = daysBetween(day, nextDate);
-  return { days, bucket: days < 0 ? 'overdue' : days <= 7 ? 'week' : 'later' } as const;
+  const late = days < 0 || (days === 0 && !!time && !!clock && time < clock);
+  return { days, bucket: late ? 'overdue' : days <= 7 ? 'week' : 'later' } as const;
 }
 
 /** The pet records to write when the form is saved (a new group when `card` is null). */
@@ -694,8 +777,9 @@ export function planReminderSave(def: ReminderDef, petIds: string[], card: Remin
     endDate: schedule.kind === 'once' ? null : def.endDate,
     time: def.time || null,
   };
+  const nextTime = isHourly(schedule) ? (def.nextTime ?? shared.time) : null;
   const fresh = (petId: string, groupId: string): Reminder =>
-    Reminder.parse({ ...newRecord(), createdAt: at, updatedAt: at, petId, groupId, ...shared, nextDate: def.nextDate, active: true });
+    Reminder.parse({ ...newRecord(), createdAt: at, updatedAt: at, petId, groupId, ...shared, nextDate: def.nextDate, nextTime, active: true });
   if (!card) {
     const groupId = crypto.randomUUID();
     return petIds.map((p) => fresh(p, groupId));
@@ -711,13 +795,14 @@ export function planReminderSave(def: ReminderDef, petIds: string[], card: Remin
   // The other cards keep their next date, moved onto the new fixed dates; one past the new end finishes.
   for (const r of group)
     if (!r.deletedAt && r.active) {
-      const nextDate = isFixed(schedule) ? firstOnOrAfter(schedule, r.nextDate) : r.nextDate;
-      put(r, { ...shared, groupId, nextDate, active: !shared.endDate || nextDate <= shared.endDate });
+      const from = r.nextTime || !isHourly(schedule) ? slotOf(r) : slotKey(r.nextDate, shared.time);
+      const [nextDate, time] = slotParts(isFixed(schedule) ? firstSlotOnOrAfter(schedule, shared.time, from) : r.nextDate);
+      put(r, { ...shared, groupId, nextDate, nextTime: isHourly(schedule) ? time : null, active: !shared.endDate || nextDate <= shared.endDate });
     }
   const inCard = new Map(card.records.map((r) => [r.petId, r]));
   for (const petId of petIds) {
     const own = inCard.get(petId) ?? group.find((r) => !r.deletedAt && r.active && r.petId === petId);
-    if (own) put(own, { ...shared, groupId, nextDate: def.nextDate, active: true });
+    if (own) put(own, { ...shared, groupId, nextDate: def.nextDate, nextTime, active: true });
     else out.set(`new:${petId}`, fresh(petId, groupId));
   }
   for (const r of card.records) if (!petIds.includes(r.petId)) put(r, { deletedAt: at });
@@ -731,7 +816,7 @@ export function completeCard(card: ReminderCard, petIds: string[], actualDate: s
     completions: done.map((d) => d.completion),
     reminders: done.map((d) => d.updated),
     delayDays: daysBetween(card.nextDate, actualDate),
-    nextDate: nextDateAfter(card, card.nextDate, actualDate),
+    nextDate: nextSlotAfter(card, card.nextDate, actualDate),
   };
 }
 
@@ -741,43 +826,71 @@ export function completeCard(card: ReminderCard, petIds: string[], actualDate: s
  */
 export function skipCard(card: ReminderCard, petIds: string[], decidedOn = today(), note = '') {
   if (card.schedule.kind !== 'interval') throw new Error('only interval series are skipped this way');
-  const next = nextDateAfter(card, card.nextDate, null);
+  const next = nextSlotAfter(card, card.nextDate, null);
   const recs = card.records.filter((r) => petIds.includes(r.petId));
   return {
-    completions: recs.map((r): Completion => ({ ...newRecord(), reminderId: r.id, date: decidedOn, scheduledDate: r.nextDate, note: note.trim(), skipped: true })),
+    completions: recs.map(
+      (r): Completion => ({ ...newRecord(), reminderId: r.id, date: decidedOn, scheduledDate: r.nextDate, note: note.trim(), skipped: true, scheduledTime: null }),
+    ),
     reminders: recs.map((r) => touch(next ? { ...r, nextDate: next } : { ...r, active: false })),
     nextDate: next,
   };
 }
 
-/** Fixed series: the dates still pending up to `day` (always at least the next one). */
-export function pendingDates(card: Pick<ReminderCard, 'schedule' | 'nextDate' | 'endDate'>, day = today()): string[] {
-  const out = [card.nextDate];
+/**
+ * Fixed series: the slots still pending up to `now` (always at least the next one). Dates count
+ * until their day; doses until their time. At most 100.
+ */
+export function pendingSlots(card: Pick<ReminderCard, 'schedule' | 'nextDate' | 'nextTime' | 'endDate' | 'time'>, now = nowSlot()): string[] {
+  const out = [slotOf(card)];
   if (!isFixed(card.schedule)) return out;
-  for (let d = nextDateAfter(card, card.nextDate, null); d && d <= day && out.length < 100; d = nextDateAfter(card, d, null)) out.push(d);
+  const limit = isHourly(card.schedule) ? now : slotParts(now)[0];
+  for (let d = nextSlotAfter(card, out[0], null); d && d <= limit && out.length < 100; d = nextSlotAfter(card, d, null)) out.push(d);
   return out;
 }
 
 /**
- * Fixed series: marks the ticked dates as done (or skipped). Dates are never moved: pending dates
- * before the last ticked one are recorded as skipped, later ones stay pending.
+ * Fixed series: marks the ticked slots (dates or doses) as done, or skipped. They never move:
+ * pending slots before the last ticked one are recorded as skipped, later ones stay pending.
  */
-export function completeFixed(card: ReminderCard, petIds: string[], ticked: string[], skip: boolean, note = '', day = today()) {
+export function completeFixed(card: ReminderCard, petIds: string[], ticked: string[], skip: boolean, note = '', now = nowSlot()) {
   if (!isFixed(card.schedule) || !ticked.length) throw new Error('fixed series and at least one date');
+  const day = slotParts(now)[0];
   const last = [...ticked].sort().at(-1)!;
-  const dates = pendingDates(card, last > day ? last : day).filter((d) => d <= last);
-  const next = nextDateAfter(card, last, null);
+  const slots = pendingSlots(card, last > now ? last : now).filter((d) => d <= last);
+  const next = nextSlotAfter(card, last, null);
   const completions: Completion[] = [];
   const reminders: Reminder[] = [];
   for (const r of card.records.filter((x) => petIds.includes(x.petId))) {
-    for (const d of dates)
-      completions.push({ ...newRecord(), reminderId: r.id, date: d <= day ? d : day, scheduledDate: d, note: note.trim(), skipped: skip || !ticked.includes(d) });
-    reminders.push(touch(next ? { ...r, nextDate: next } : { ...r, active: false }));
+    for (const s of slots) {
+      const [d, time] = slotParts(s);
+      completions.push({
+        ...newRecord(),
+        reminderId: r.id,
+        date: d <= day ? d : day,
+        scheduledDate: d,
+        scheduledTime: time,
+        note: note.trim(),
+        skipped: skip || !ticked.includes(s),
+      });
+    }
+    reminders.push(touch(next ? atSlot(r, next) : { ...r, active: false }));
   }
-  return { completions, reminders, nextDate: next, done: skip ? 0 : ticked.length, skipped: dates.length - (skip ? 0 : ticked.length) };
+  return { completions, reminders, nextDate: next, done: skip ? 0 : ticked.length, skipped: slots.length - (skip ? 0 : ticked.length) };
 }
 
-export type CompletionEntry = { date: string; scheduledDate: string; skipped: boolean; petIds: string[]; completionIds: string[]; delayDays: number; undoable: boolean };
+export type CompletionEntry = {
+  date: string;
+  scheduledDate: string;
+  scheduledTime: string | null;
+  skipped: boolean;
+  petIds: string[];
+  completionIds: string[];
+  delayDays: number;
+  undoable: boolean;
+};
+
+const completionSlot = (c: Pick<Completion, 'scheduledDate' | 'scheduledTime'>) => slotKey(c.scheduledDate, c.scheduledTime ?? null);
 
 /** Past completions (and skips) of a card's group, one line per day, newest first. Only the latest of each pet can be undone. */
 export function completionHistory(group: Reminder[], completions: Completion[]): CompletionEntry[] {
@@ -786,12 +899,22 @@ export function completionHistory(group: Reminder[], completions: Completion[]):
   const latest = new Map<string, Completion>();
   for (const c of mine) {
     const l = latest.get(c.reminderId);
-    if (!l || c.scheduledDate > l.scheduledDate || (c.scheduledDate === l.scheduledDate && c.createdAt > l.createdAt)) latest.set(c.reminderId, c);
+    const [cs, ls] = [completionSlot(c), l && completionSlot(l)];
+    if (!l || cs > ls! || (cs === ls && c.createdAt > l.createdAt)) latest.set(c.reminderId, c);
   }
   const lines = new Map<string, CompletionEntry>();
   for (const c of mine) {
-    const k = `${c.date}|${c.scheduledDate}|${c.skipped}`;
-    const e = lines.get(k) ?? { date: c.date, scheduledDate: c.scheduledDate, skipped: c.skipped, petIds: [], completionIds: [], delayDays: daysBetween(c.scheduledDate, c.date), undoable: true };
+    const k = `${c.date}|${completionSlot(c)}|${c.skipped}`;
+    const e = lines.get(k) ?? {
+      date: c.date,
+      scheduledDate: c.scheduledDate,
+      scheduledTime: c.scheduledTime ?? null,
+      skipped: c.skipped,
+      petIds: [],
+      completionIds: [],
+      delayDays: daysBetween(c.scheduledDate, c.date),
+      undoable: true,
+    };
     e.petIds.push(byId.get(c.reminderId)!.petId);
     e.completionIds.push(c.id);
     const r = byId.get(c.reminderId)!;
@@ -799,30 +922,31 @@ export function completionHistory(group: Reminder[], completions: Completion[]):
     if (latest.get(c.reminderId)?.id !== c.id || r.deletedAt) e.undoable = false;
     lines.set(k, e);
   }
-  return [...lines.values()].sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate) || b.date.localeCompare(a.date));
+  return [...lines.values()].sort((a, b) => completionSlot(b).localeCompare(completionSlot(a)) || b.date.localeCompare(a.date));
 }
 
-/** Undoes a completion: it is deleted and the reminder goes back to its scheduled date, active again. */
+/** Undoes a completion: it is deleted and the reminder goes back to its scheduled date (and dose), active again. */
 export function undoCompletion(c: Completion, r: Reminder, at = now()) {
   return {
     completion: { ...c, deletedAt: at, updatedAt: at },
-    reminder: { ...r, nextDate: c.scheduledDate, active: true, updatedAt: at },
+    reminder: { ...r, nextDate: c.scheduledDate, nextTime: c.scheduledTime ?? null, active: true, updatedAt: at },
   };
 }
 
 /**
  * Dates of a card between `from` and `to` (inclusive): the next one and the following ones.
- * Interval series are projections (they move when done late); fixed ones are certain. End dates apply.
+ * Interval series are projections (they move when done late); fixed ones are certain; doses
+ * fall on every day. End dates apply.
  */
-export function occurrences(card: Pick<ReminderCard, 'nextDate' | 'schedule' | 'endDate'>, from: string, to: string): string[] {
+export function occurrences(card: Pick<ReminderCard, 'nextDate' | 'schedule' | 'endDate' | 'time'>, from: string, to: string): string[] {
   const out: string[] = [];
   const s = card.schedule;
   for (let k = 0, d: string | null = card.nextDate; d && d <= to && k < 500; k++) {
     if (d >= from) out.push(d);
-    if (s.kind === 'interval') {
-      d = addInterval(card.nextDate, s.every * (k + 1), s.unit);
-      if (card.endDate && d > card.endDate) d = null;
-    } else d = nextDateAfter(card, d, null);
+    if (s.kind === 'interval') d = addInterval(card.nextDate, s.every * (k + 1), s.unit);
+    else if (s.kind === 'hourly') d = addDays(d, 1);
+    else d = nextSlotAfter(card, d, null);
+    if (d && card.endDate && d > card.endDate) d = null;
   }
   return out;
 }
@@ -1101,7 +1225,56 @@ export const MIGRATIONS: Record<number, (f: any) => any> = {
     tables.reminderTypes = [...types.values()];
     return { ...f, schemaVersion: 2, tables };
   },
+  /**
+   * 2 → 3: doses (reminders.nextTime, completions.scheduledTime: null so far) and the built-in
+   * Treatment type. Reminders of an own type named like it ("Medicación", "Tratamiento"…) become
+   * Treatment, and that own type is deleted. Timestamps are kept (the deletion takes the type's
+   * own updatedAt), so both phones migrate to exactly the same records.
+   */
+  2: (f) => {
+    const tables = { ...f.tables };
+    const types: any[] = tables.reminderTypes ?? [];
+    const asTreatment = new Set(types.filter((x) => TREATMENT_NAMES.has(plainName(x.name))).map((x) => x.id));
+    tables.reminderTypes = types.map((x) => (asTreatment.has(x.id) && !x.deletedAt ? { ...x, deletedAt: x.updatedAt } : x));
+    tables.reminders = (tables.reminders ?? []).map((r: any) => ({
+      ...r,
+      nextTime: null,
+      ...(r.type === 'other' && asTreatment.has(r.customTypeId) ? { type: 'treatment', customTypeId: null } : {}),
+    }));
+    tables.completions = (tables.completions ?? []).map((c: any) => ({ ...c, scheduledTime: null }));
+    return { ...f, schemaVersion: 3, tables };
+  },
 };
+
+/** Lower case, no accents, single spaces: "  Medicación " → "medicacion". */
+const plainName = (s: string) =>
+  String(s ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+/** Own type names that mean the built-in Treatment type (schema 3). */
+const TREATMENT_NAMES = new Set(
+  [
+    'medicacion',
+    'medicaciones',
+    'medicamento',
+    'medicamentos',
+    'medicina',
+    'medicinas',
+    'tratamiento',
+    'tratamientos',
+    'medicacion o tratamiento',
+    'tratamiento o medicacion',
+    'medicacion/tratamiento',
+    'medication',
+    'medications',
+    'medicine',
+    'treatment',
+    'treatments',
+  ].map(plainName),
+);
 
 /** A UUID (version 8) derived from a text: the same text always gives the same id, on any phone. */
 export function stableUuid(seed: string): string {
@@ -1243,6 +1416,8 @@ export function checkConsistency(t: Tables): Problem[] {
   // The user's own type: required for 'other'; it may be deleted (its name is still shown), never missing.
   const typeIds = new Set(t.reminderTypes.map((x) => x.id));
   for (const r of alive('reminders')) if (r.type === 'other' && (!r.customTypeId || !typeIds.has(r.customTypeId))) err('reminders', r.id, 'check.customTypeMissing');
+  // Doses need the first dose and, while active, the time of the next one.
+  for (const r of alive('reminders')) if (r.schedule.kind === 'hourly' && (!r.time || (r.active && !r.nextTime))) err('reminders', r.id, 'check.doseTimeMissing');
 
   // 3) History
   for (const e of alive('history')) badRange('history', e.id, e.date, e.endDate);

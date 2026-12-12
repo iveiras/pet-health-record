@@ -2,12 +2,14 @@
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
+  import { clock } from '../lib/clock';
   import { petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
   import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
+  import { doseText, scheduleText } from '../lib/reminderText';
   import { href } from '../lib/router.svelte';
-  import { addDays, ageOn, dueInfo, today } from '../lib/schema';
+  import { addDays, ageOn, dueInfo, dueTime, reminderCards, today, type ReminderCard } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
@@ -19,7 +21,20 @@
   // Reminders tile: overdue count, or the next date. Opening it lands on Reminders filtered by this pet.
   const reminders = remindersQuery();
   const pending = $derived(($reminders ?? []).filter((r) => r.petId === id && r.active).sort((a, b) => a.nextDate.localeCompare(b.nextDate)));
-  const overdue = $derived(pending.filter((r) => dueInfo(r.nextDate).bucket === 'overdue').length);
+  const overdue = $derived(pending.filter((r) => dueInfo(r.nextDate, dueTime(r), $clock).bucket === 'overdue').length);
+  // Current treatment: this pet's active reminders of the Treatment type (the same series the Reminders list shows).
+  const treatments = $derived(reminderCards(pending.filter((r) => r.type === 'treatment'), [id]));
+  const treatmentLine = (c: ReminderCard) => {
+    const s = c.schedule;
+    const when = s.kind === 'hourly' ? (s.every === 24 ? c.time : doseText(s.every, c.time ?? '00:00', t, locale())) : c.time;
+    const span =
+      c.startDate > today()
+        ? t('pet.treatmentStarts', { date: formatDate(c.startDate, locale(), { day: 'numeric', month: 'short' }) })
+        : c.endDate
+          ? t('pet.treatmentUntil', { date: formatDate(c.endDate, locale(), { day: 'numeric', month: 'short' }) })
+          : null;
+    return [scheduleText(s, t, locale()), when, span].filter(Boolean).join(' · ');
+  };
   const remindersSub = $derived(
     overdue
       ? overdue === 1
@@ -114,7 +129,23 @@
       </div>
       <div class="row"><span class="label">{t('pet.microchip')}</span><span class="value">{$pet.microchip || none}</span></div>
       <div class="row"><span class="label">{t('pet.allergies')}</span><span class="value">{$pet.allergies || none}</span></div>
-      <div class="row"><span class="label">{t('pet.chronicMedication')}</span><span class="value">{$pet.chronicMedication || none}</span></div>
+      <div class="row" class:stack={treatments.length}>
+        <span class="label">{t('pet.treatment')}</span>
+        {#if treatments.length}
+          <ul class="treatments">
+            {#each treatments as c (c.key)}
+              <li>
+                <a href={href.reminderEdit(c.records[0].id)}>
+                  <span class="tname">{c.name}</span>
+                  <span class="sub">{treatmentLine(c)}</span>
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <span class="value">{none}</span>
+        {/if}
+      </div>
     </div>
 
     <h2 class="section">{t('pet.modules')}</h2>
@@ -187,6 +218,29 @@
   }
   .weight-actions .btn + .btn {
     margin-top: 0;
+  }
+  .row.stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .treatments {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .treatments a {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 44px;
+    padding: 4px 0;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .tname {
+    font-weight: 600;
+    color: var(--accent);
   }
   .row .value {
     max-width: 60%;

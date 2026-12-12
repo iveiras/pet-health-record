@@ -9,7 +9,8 @@
   import { contextPet } from '../lib/petContext.svelte';
   import { typeLabel } from '../lib/reminderText';
   import { href, replaceTo } from '../lib/router.svelte';
-  import { dueInfo, reminderCards, reminderTypeKey, type ReminderCard } from '../lib/schema';
+  import { clock } from '../lib/clock';
+  import { dueInfo, dueTime, reminderCards, reminderTypeKey, type ReminderCard } from '../lib/schema';
 
   let { view }: { view: 'list' | 'calendar' } = $props();
 
@@ -34,7 +35,7 @@
   );
   const sections = $derived.by(() => {
     const s = { overdue: [] as ReminderCard[], week: [] as ReminderCard[], later: [] as ReminderCard[] };
-    for (const c of shown) s[dueInfo(c.nextDate).bucket].push(c);
+    for (const c of shown) s[dueInfo(c.nextDate, dueTime(c), $clock).bucket].push(c);
     return [
       { key: 'overdue', title: 'rem.overdue', cards: s.overdue },
       { key: 'week', title: 'rem.thisWeek', cards: s.week },
