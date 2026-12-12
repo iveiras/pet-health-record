@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import * as S0 from '../src/lib/schema';
-import { googleCalendarUrl } from '../src/lib/gcal';
+import { doseCalendarUrls, googleCalendarUrl, rrule } from '../src/lib/gcal';
 import {
   completeCard,
   completeFixed,
   completionHistory,
   dueInfo,
   firstOnOrAfter,
-  nextDateAfter,
-  pendingDates,
+  nextSlotAfter,
+  pendingSlots,
   newRecord,
   occurrences,
   planReminderSave,
@@ -172,20 +172,24 @@ describe('completing and undoing', () => {
 
 describe('dates', () => {
   it('sorts into overdue, this week and later', () => {
-    expect(dueInfo('2026-12-01', '2026-12-09')).toEqual({ days: -8, bucket: 'overdue' });
-    expect(dueInfo('2026-12-09', '2026-12-09').bucket).toBe('week');
-    expect(dueInfo('2026-12-16', '2026-12-09').bucket).toBe('week');
-    expect(dueInfo('2026-12-17', '2026-12-09').bucket).toBe('later');
+    const now = '2026-12-09T14:30';
+    expect(dueInfo('2026-12-01', null, now)).toEqual({ days: -8, bucket: 'overdue' });
+    expect(dueInfo('2026-12-09', null, now).bucket).toBe('week');
+    expect(dueInfo('2026-12-16', null, now).bucket).toBe('week');
+    expect(dueInfo('2026-12-17', null, now).bucket).toBe('later');
+    // With a time, today's is overdue once that time has passed.
+    expect(dueInfo('2026-12-09', '14:00', now)).toEqual({ days: 0, bucket: 'overdue' });
+    expect(dueInfo('2026-12-09', '20:00', now).bucket).toBe('week');
   });
 
   it('projects repeating reminders into a month without drifting at month ends', () => {
-    const monthly = { nextDate: '2026-01-31', schedule: every(1, 'months'), endDate: null };
+    const monthly = { nextDate: '2026-01-31', schedule: every(1, 'months'), endDate: null, time: null };
     expect(occurrences(monthly, '2026-02-01', '2026-04-30')).toEqual(['2026-02-28', '2026-03-31', '2026-04-30']);
     expect(occurrences({ ...monthly, endDate: '2026-03-31' }, '2026-02-01', '2026-04-30')).toEqual(['2026-02-28', '2026-03-31']);
-    expect(occurrences({ nextDate: '2026-12-10', schedule: ONCE, endDate: null }, '2026-12-01', '2026-12-31')).toEqual(['2026-12-10']);
-    expect(occurrences({ nextDate: '2027-01-10', schedule: ONCE, endDate: null }, '2026-12-01', '2026-12-31')).toEqual([]);
-    expect(occurrences({ nextDate: '2026-12-01', schedule: every(1, 'weeks'), endDate: null }, '2026-12-10', '2026-12-31')).toEqual(['2026-12-15', '2026-12-22', '2026-12-29']);
-    const monWed = { nextDate: '2026-12-07', schedule: { kind: 'weekly', days: [1, 3] } as Schedule, endDate: '2026-12-16' };
+    expect(occurrences({ time: null, nextDate: '2026-12-10', schedule: ONCE, endDate: null }, '2026-12-01', '2026-12-31')).toEqual(['2026-12-10']);
+    expect(occurrences({ time: null, nextDate: '2027-01-10', schedule: ONCE, endDate: null }, '2026-12-01', '2026-12-31')).toEqual([]);
+    expect(occurrences({ time: null, nextDate: '2026-12-01', schedule: every(1, 'weeks'), endDate: null }, '2026-12-10', '2026-12-31')).toEqual(['2026-12-15', '2026-12-22', '2026-12-29']);
+    const monWed = { nextDate: '2026-12-07', schedule: { kind: 'weekly', days: [1, 3] } as Schedule, endDate: '2026-12-16', time: null };
     expect(occurrences(monWed, '2026-12-01', '2026-12-31')).toEqual(['2026-12-07', '2026-12-09', '2026-12-14', '2026-12-16']);
   });
 });
@@ -247,6 +251,95 @@ describe('Google Calendar link', () => {
   });
 });
 
+describe('doses several times a day', () => {
+  const h8: Schedule = { kind: 'hourly', every: 8 };
+  const doseDef = (over: Partial<ReminderDef> = {}) =>
+    def({ name: 'Antibiótico', type: 'treatment', schedule: h8, time: '08:00', startDate: '2026-12-12', nextDate: '2026-12-12', nextTime: '08:00', endDate: '2026-12-14', ...over });
+  const card = (over: Partial<ReminderDef> = {}) => cardsOf(planReminderSave(doseDef(over), [P1, P2], null, []))[0];
+
+  it('gives the same clock times every day, from the first dose', () => {
+    expect(S0.doseTimes(8, '08:00')).toEqual(['00:00', '08:00', '16:00']);
+    expect(S0.doseTimes(12, '21:30')).toEqual(['09:30', '21:30']);
+    expect(S0.doseTimes(24, '09:00')).toEqual(['09:00']);
+    expect(S0.doseTimes(4, '06:00')).toHaveLength(6);
+    expect(S0.Schedule.safeParse({ kind: 'hourly', every: 5 }).success).toBe(false);
+  });
+
+  it('stores the next dose only for doses', () => {
+    expect(card()).toMatchObject({ nextDate: '2026-12-12', nextTime: '08:00', time: '08:00' });
+    expect(cardsOf(planReminderSave(def({ nextTime: '08:00' }), [P1], null, []))[0].nextTime).toBeNull();
+  });
+
+  it('goes from dose to dose, across midnight, until the end date', () => {
+    const r = { schedule: h8, time: '08:00', endDate: '2026-12-13' };
+    expect(nextSlotAfter(r, '2026-12-12T08:00', null)).toBe('2026-12-12T16:00');
+    expect(nextSlotAfter(r, '2026-12-12T16:00', null)).toBe('2026-12-13T00:00');
+    expect(nextSlotAfter(r, '2026-12-13T16:00', null)).toBeNull();
+    expect(S0.firstSlotOnOrAfter(h8, '08:00', '2026-12-12T09:15')).toBe('2026-12-12T16:00');
+    expect(S0.firstSlotOnOrAfter(h8, '08:00', '2026-12-12')).toBe('2026-12-12T00:00');
+    expect(S0.firstSlot(h8, '08:00', '2026-12-12')).toBe('2026-12-12T08:00'); // the series starts at the first dose
+  });
+
+  it('lists the doses gone by without being marked, up to the current time', () => {
+    expect(pendingSlots(card(), '2026-12-12T17:00')).toEqual(['2026-12-12T08:00', '2026-12-12T16:00']);
+    expect(pendingSlots(card(), '2026-12-12T07:00')).toEqual(['2026-12-12T08:00']);
+  });
+
+  it('a dose not given is skipped when a later one is marked, and the next ones do not move', () => {
+    const c = card();
+    const r = completeFixed(c, [P1], ['2026-12-12T16:00'], false, '', '2026-12-12T17:00');
+    expect(r.completions.map((x) => [x.scheduledDate, x.scheduledTime, x.skipped])).toEqual([
+      ['2026-12-12', '08:00', true],
+      ['2026-12-12', '16:00', false],
+    ]);
+    expect(r).toMatchObject({ nextDate: '2026-12-13T00:00', done: 1, skipped: 1 });
+    expect(r.reminders[0]).toMatchObject({ nextDate: '2026-12-13', nextTime: '00:00', active: true });
+    // History and undo know the dose.
+    const rs = c.records.map((x) => r.reminders.find((u) => u.id === x.id) ?? x);
+    const h = completionHistory(rs, r.completions);
+    expect(h.map((e) => [e.scheduledTime, e.skipped, e.undoable])).toEqual([
+      ['16:00', false, true],
+      ['08:00', true, false],
+    ]);
+    const last = r.completions.find((x) => x.scheduledTime === '16:00')!;
+    expect(undoCompletion(last, rs.find((x) => x.id === last.reminderId)!).reminder).toMatchObject({ nextDate: '2026-12-12', nextTime: '16:00' });
+    // The last dose ends the series.
+    const end = completeFixed(card({ nextDate: '2026-12-14', nextTime: '16:00' }), [P1], ['2026-12-14T16:00'], false, '', '2026-12-14T17:00');
+    expect(end.nextDate).toBeNull();
+    expect(end.reminders[0].active).toBe(false);
+  });
+
+  it('sorts by the dose time and is late once that time has passed', () => {
+    const night = cardsOf(planReminderSave(doseDef({ name: 'Noche', nextTime: '21:00', time: '09:00', schedule: { kind: 'hourly', every: 12 } }), [P1], null, []))[0];
+    const morning = card();
+    expect(reminderCards([...night.records, ...morning.records], ORDER).map((c) => c.name)).toEqual(['Antibiótico', 'Noche']);
+    expect(dueInfo(morning.nextDate, S0.dueTime(morning), '2026-12-12T09:00').bucket).toBe('overdue');
+    expect(dueInfo(night.nextDate, S0.dueTime(night), '2026-12-12T09:00').bucket).toBe('week');
+  });
+
+  it('shows on every day of the calendar until the end', () => {
+    expect(occurrences(card(), '2026-12-01', '2026-12-31')).toEqual(['2026-12-12', '2026-12-13', '2026-12-14']);
+  });
+
+  it('goes to Google Calendar as one daily series per dose time', () => {
+    expect(rrule(h8, '2026-12-14', true)).toBe('FREQ=DAILY;UNTIL=20261214T235959Z');
+    const links = doseCalendarUrls({ title: 'x', date: '2026-12-12', time: '16:00', first: '08:00', every: 8, details: '', endDate: '2026-12-14', timeZone: 'Europe/Madrid' });
+    expect(links.map((l) => [l.time, new URL(l.url).searchParams.get('dates')])).toEqual([
+      ['00:00', '20261213T000000/20261213T003000'],
+      ['08:00', '20261213T080000/20261213T083000'],
+      ['16:00', '20261212T160000/20261212T163000'],
+    ]);
+    expect(doseCalendarUrls({ title: 'x', date: '2026-12-14', time: '16:00', first: '08:00', every: 8, details: '', endDate: '2026-12-14' }).map((l) => l.time)).toEqual(['16:00']);
+  });
+
+  it('needs the first dose and the next one', () => {
+    const [r] = planReminderSave(doseDef(), [P1], null, []);
+    const tables = Object.fromEntries(Object.keys(S0.SCHEMAS).map((k) => [k, []])) as unknown as S0.Tables;
+    tables.reminders = [{ ...r, nextTime: null }];
+    expect(S0.checkConsistency(tables).some((p) => p.message === 'check.doseTimeMissing')).toBe(true);
+  });
+});
+
 describe('fixed dates', () => {
   const monWed: Schedule = { kind: 'weekly', days: [1, 3] };
   const card = (over: Partial<ReminderDef> = {}) =>
@@ -257,7 +350,7 @@ describe('fixed dates', () => {
     expect(firstOnOrAfter(monWed, '2026-12-14')).toBe('2026-12-14');
     const d31 = { kind: 'monthly', day: 31 } as const;
     expect(firstOnOrAfter(d31, '2027-02-01')).toBe('2027-02-28'); // no 31st: the last day
-    expect(nextDateAfter({ schedule: d31, endDate: null }, '2027-02-28', null)).toBe('2027-03-31'); // and back to the 31st
+    expect(nextSlotAfter({ time: null, schedule: d31, endDate: null }, '2027-02-28', null)).toBe('2027-03-31'); // and back to the 31st
     expect(firstOnOrAfter({ kind: 'monthly', day: 5 }, '2026-12-06')).toBe('2027-01-05');
     const feb29 = { kind: 'yearly', month: 2, day: 29 } as const;
     expect(firstOnOrAfter(feb29, '2027-01-01')).toBe('2027-02-28');
@@ -265,16 +358,16 @@ describe('fixed dates', () => {
   });
 
   it('ends the series after the end date', () => {
-    expect(nextDateAfter({ schedule: monWed, endDate: '2026-12-16' }, '2026-12-14', null)).toBe('2026-12-16');
-    expect(nextDateAfter({ schedule: monWed, endDate: '2026-12-16' }, '2026-12-16', null)).toBeNull();
-    expect(nextDateAfter({ schedule: every(1, 'months'), endDate: '2027-01-15' }, '2026-12-01', '2026-12-20')).toBeNull();
-    expect(nextDateAfter({ schedule: ONCE, endDate: null }, '2026-12-01', '2026-12-01')).toBeNull();
+    expect(nextSlotAfter({ time: null, schedule: monWed, endDate: '2026-12-16' }, '2026-12-14', null)).toBe('2026-12-16');
+    expect(nextSlotAfter({ time: null, schedule: monWed, endDate: '2026-12-16' }, '2026-12-16', null)).toBeNull();
+    expect(nextSlotAfter({ time: null, schedule: every(1, 'months'), endDate: '2027-01-15' }, '2026-12-01', '2026-12-20')).toBeNull();
+    expect(nextSlotAfter({ time: null, schedule: ONCE, endDate: null }, '2026-12-01', '2026-12-01')).toBeNull();
   });
 
   it('lists the dates gone by without being marked', () => {
-    expect(pendingDates(card(), '2026-12-11')).toEqual(['2026-12-07', '2026-12-09']);
-    expect(pendingDates(card(), '2026-12-05')).toEqual(['2026-12-07']); // always at least the next one
-    expect(pendingDates(card({ endDate: '2026-12-07' }), '2026-12-11')).toEqual(['2026-12-07']);
+    expect(pendingSlots(card(), '2026-12-11')).toEqual(['2026-12-07', '2026-12-09']);
+    expect(pendingSlots(card(), '2026-12-05')).toEqual(['2026-12-07']); // always at least the next one
+    expect(pendingSlots(card({ endDate: '2026-12-07' }), '2026-12-11')).toEqual(['2026-12-07']);
   });
 
   it('marking a later date skips the earlier pending ones; later ones stay pending; dates never move', () => {

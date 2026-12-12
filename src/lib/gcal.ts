@@ -4,7 +4,7 @@
  * launches apps that accept links from the browser, and this is the one that does.
  * The event is a copy: later delays or skips in the app do not reach it.
  */
-import { addDays, type Schedule } from './schema';
+import { addDays, doseTimes, type Schedule } from './schema';
 
 const FREQ = { days: 'DAILY', weeks: 'WEEKLY', months: 'MONTHLY', years: 'YEARLY' } as const;
 const BYDAY = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -12,6 +12,8 @@ const BYDAY = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 /**
  * RFC 5545 repeat rule (null for a single date), e.g. FREQ=MONTHLY;INTERVAL=4 or FREQ=WEEKLY;BYDAY=MO,WE.
  * Day 29-31 of each month: months without that day use their last one, as in the app.
+ * Doses: Google Calendar has no hourly repeats, so each dose time is its own daily series
+ * (see doseCalendarUrls).
  */
 export function rrule(s: Schedule, endDate: string | null, timed = false): string | null {
   let rule: string;
@@ -29,6 +31,9 @@ export function rrule(s: Schedule, endDate: string | null, timed = false): strin
       break;
     case 'yearly':
       rule = `FREQ=YEARLY;BYMONTH=${s.month};BYMONTHDAY=${s.day}`;
+      break;
+    case 'hourly':
+      rule = 'FREQ=DAILY';
       break;
   }
   // UNTIL (inclusive): a date for all-day events; for timed ones, the end of that day (UTC, as RFC 5545 asks).
@@ -67,4 +72,27 @@ export function googleCalendarUrl(e: {
   const rule = rrule(e.schedule, e.endDate, !!e.time);
   if (rule) q.set('recur', `RRULE:${rule}`);
   return `https://calendar.google.com/calendar/render?${q}`;
+}
+
+/**
+ * Doses several times a day: one daily series per dose time, each from its first dose on or after
+ * the next pending one (`date` at `time`). Times with no dose left before the end are left out.
+ */
+export function doseCalendarUrls(e: {
+  title: string;
+  date: string;
+  time: string;
+  first: string;
+  every: number;
+  details: string;
+  endDate: string | null;
+  timeZone?: string;
+}): { time: string; url: string }[] {
+  return doseTimes(e.every, e.first)
+    .map((time) => ({ time, date: time >= e.time ? e.date : addDays(e.date, 1) }))
+    .filter((x) => !e.endDate || x.date <= e.endDate)
+    .map(({ time, date }) => ({
+      time,
+      url: googleCalendarUrl({ title: e.title, date, time, details: e.details, schedule: { kind: 'hourly', every: e.every }, endDate: e.endDate, timeZone: e.timeZone }),
+    }));
 }

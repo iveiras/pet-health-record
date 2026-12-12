@@ -18,15 +18,18 @@
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { contextPet } from '../lib/petContext.svelte';
-  import { googleCalendarUrl } from '../lib/gcal';
+  import { doseCalendarUrls, googleCalendarUrl } from '../lib/gcal';
   import { delayText, monthName, petNames, reminderSummary, weekdayName } from '../lib/reminderText';
   import { back, href } from '../lib/router.svelte';
   import {
     completionHistory,
-    firstDate,
-    firstOnOrAfter,
+    doseTimes,
+    firstSlot,
+    firstSlotOnOrAfter,
     INTERVAL_UNITS,
     isFixed,
+    slotKey,
+    slotParts,
     REMINDER_TYPES,
     reminderCards,
     today,
@@ -55,7 +58,8 @@
   const started = $derived(history.length > 0);
 
   const BUILT_IN = REMINDER_TYPES.filter((x) => x !== 'other');
-  const FIXED = ['weekly', 'monthly', 'yearly'] as const;
+  const FIXED = ['hourly', 'weekly', 'monthly', 'yearly'] as const;
+  const DOSE_CHOICES = [24, 12, 8, 6, 4] as const;
   const MAX_DAY = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
   type Form = {
@@ -73,11 +77,13 @@
     monthDay: string;
     yearDay: string;
     yearMonth: number;
+    doseEvery: number; // doses: every N hours, from the first dose (`time`)
     startDate: string;
     endDate: string; // '' = no end
     timed: boolean;
     time: string;
     nextDate: string; // started series: the next date (changed with "Change")
+    nextTime: string; // started dose series: the time of the next dose
   };
   let form = $state<Form | null>(null);
   let fromFilter = $state<string | null>(null);
@@ -110,11 +116,13 @@
         monthDay: String(day),
         yearDay: String(day),
         yearMonth: m,
+        doseEvery: 8,
         startDate: d,
         endDate: '',
         timed: false,
         time: '09:00',
         nextDate: d,
+        nextTime: '09:00',
       };
     } else if (card) {
       const s = card.schedule;
@@ -134,11 +142,13 @@
         monthDay: String(s.kind === 'monthly' ? s.day : s.kind === 'yearly' ? s.day : day),
         yearDay: String(s.kind === 'yearly' ? s.day : s.kind === 'monthly' ? s.day : day),
         yearMonth: s.kind === 'yearly' ? s.month : m,
+        doseEvery: s.kind === 'hourly' ? s.every : 8,
         startDate: card.startDate,
         endDate: card.endDate ?? '',
-        timed: !!card.time,
+        timed: !!card.time && s.kind !== 'hourly',
         time: card.time ?? '09:00',
         nextDate: card.nextDate,
+        nextTime: card.nextTime ?? card.time ?? '09:00',
       };
     }
   });
@@ -201,21 +211,28 @@
   const monthDayN = $derived(form ? Number(form.monthDay) : NaN);
   const yearDayN = $derived(form ? Number(form.yearDay) : NaN);
   const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const isTime = (x: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+  const dosing = $derived(form?.rep === 'fixed' && form.fixed === 'hourly');
   const schedule = $derived.by((): Schedule | null => {
     if (!form) return null;
     if (form.rep === 'once') return { kind: 'once' };
     if (form.rep === 'interval') return Number.isInteger(everyN) && everyN >= 1 && everyN <= 999 ? { kind: 'interval', every: everyN, unit: form.unit } : null;
+    if (form.fixed === 'hourly') return isTime(form.time) ? { kind: 'hourly', every: form.doseEvery } : null;
     if (form.fixed === 'weekly') return form.days.length ? { kind: 'weekly', days: [...form.days].sort() } : null;
     if (form.fixed === 'monthly') return Number.isInteger(monthDayN) && monthDayN >= 1 && monthDayN <= 31 ? { kind: 'monthly', day: monthDayN } : null;
     return Number.isInteger(yearDayN) && yearDayN >= 1 && yearDayN <= MAX_DAY[form.yearMonth - 1] ? { kind: 'yearly', month: form.yearMonth, day: yearDayN } : null;
   });
-  // The next date the series will have once saved: fixed dates always fall on the schedule.
-  const nextDate = $derived.by(() => {
+  // When the series will be due once saved (a date, or a date and time for doses): fixed ones always fall on the schedule.
+  const nextSlot = $derived.by(() => {
     if (!form || !schedule) return null;
     const from = started ? form.nextDate : form.startDate;
     if (!isDate(from)) return null;
-    return started ? (isFixed(schedule) ? firstOnOrAfter(schedule, from) : from) : firstDate(schedule, from);
+    if (!started) return firstSlot(schedule, form.time, from);
+    if (!isFixed(schedule)) return from;
+    return firstSlotOnOrAfter(schedule, form.time, slotKey(from, dosing && isTime(form.nextTime) ? form.nextTime : null));
   });
+  const nextDate = $derived(nextSlot && slotParts(nextSlot)[0]);
+  const doseList = $derived(dosing && form && isTime(form.time) ? doseTimes(form.doseEvery, form.time) : []);
   const toggleDay = (d: number) => form && (form.days = form.days.includes(d) ? form.days.filter((x) => x !== d) : [...form.days, d]);
 
   let submitted = $state(false);
@@ -228,10 +245,10 @@
       name: !form.name.trim() ? 'remForm.nameRequired' : null,
       customType: form.type === 'other' && !form.customTypeId && !form.newType ? 'remForm.customTypeRequired' : null,
       pets: !form.petIds.length ? 'remForm.petsRequired' : null,
-      schedule: !schedule ? (form.rep === 'interval' ? 'remForm.everyInvalid' : fixedError) : null,
+      schedule: !schedule && !dosing ? (form.rep === 'interval' ? 'remForm.everyInvalid' : fixedError) : null,
       date: !isDate(started ? form.nextDate : form.startDate) ? 'remForm.dateRequired' : null,
       end: form.rep !== 'once' && form.endDate && nextDate && nextDate > form.endDate ? 'remForm.endTooEarly' : null,
-      time: form.timed && !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.time) ? 'remForm.timeRequired' : null,
+      time: (form.timed || dosing) && !isTime(form.time) ? 'remForm.timeRequired' : null,
     } as Record<string, MessageKey | null>;
   });
   const valid = $derived(Object.values(errors).every((e) => !e));
@@ -239,7 +256,7 @@
   async function onSave(e: SubmitEvent) {
     e.preventDefault();
     submitted = true;
-    if (!form || !valid || !schedule || !nextDate) return;
+    if (!form || !valid || !schedule || !nextSlot) return;
     saving = true;
     saveError = false;
     try {
@@ -253,8 +270,9 @@
           schedule: $state.snapshot(schedule) as Schedule,
           startDate: started ? card!.startDate : f.startDate,
           endDate: f.rep !== 'once' && f.endDate ? f.endDate : null,
-          time: f.timed ? f.time : null,
-          nextDate,
+          time: f.timed || dosing ? f.time : null,
+          nextDate: slotParts(nextSlot)[0],
+          nextTime: slotParts(nextSlot)[1],
         },
         f.petIds,
         card ?? null,
@@ -287,19 +305,21 @@
     back(href.reminders);
   }
   const fmt = (d: string) => formatDate(d, locale());
-  // Google Calendar copy of the saved series (one at a time), from its next date.
-  const gcal = $derived(
-    card
-      ? googleCalendarUrl({
-          title: `${card.name} · ${petNames(card.petIds, petMap, locale())}`,
-          date: card.nextDate,
-          time: card.time,
-          details: [reminderSummary(card, t, locale(), $typeNames ?? new Map()), card.notes].filter(Boolean).join('\n'),
-          schedule: card.schedule,
-          endDate: card.endDate,
-        })
-      : null,
-  );
+  /** A date, or a date and time for doses. */
+  const fmtSlot = (s: string) => {
+    const [d, time] = slotParts(s);
+    return fmt(d) + (time ? ` · ${time}` : '');
+  };
+  // Google Calendar copy of the saved series (one at a time), from its next date. Doses: one daily series per dose time.
+  const gcal = $derived.by((): { time: string | null; url: string }[] => {
+    if (!card) return [];
+    const title = `${card.name} · ${petNames(card.petIds, petMap, locale())}`;
+    const details = [reminderSummary(card, t, locale(), $typeNames ?? new Map()), card.notes].filter(Boolean).join('\n');
+    const s = card.schedule;
+    if (s.kind === 'hourly')
+      return doseCalendarUrls({ title, date: card.nextDate, time: card.nextTime ?? card.time ?? '00:00', first: card.time ?? '00:00', every: s.every, details, endDate: card.endDate });
+    return [{ time: null, url: googleCalendarUrl({ title, date: card.nextDate, time: card.time, details, schedule: s, endDate: card.endDate }) }];
+  });
 </script>
 
 <main class="page">
@@ -393,7 +413,23 @@
             <button type="button" aria-pressed={form.fixed === k} onclick={() => form && (form.fixed = k)}>{t(`remForm.${k}` as MessageKey)}</button>
           {/each}
         </div>
-        {#if form.fixed === 'weekly'}
+        {#if form.fixed === 'hourly'}
+          <!-- Doses: every N hours from the first dose, the same clock times every day. -->
+          <div class="grid2">
+            <label class="field">
+              <span>{t('remForm.every')}</span>
+              <select class="input" bind:value={form.doseEvery}>
+                {#each DOSE_CHOICES as h (h)}<option value={h}>{h === 24 ? t('remForm.hours24') : t('remForm.hoursN', { n: h })}</option>{/each}
+              </select>
+            </label>
+            <label class="field">
+              <span>{t('remForm.firstDose')}</span>
+              <input class="input" type="time" bind:value={form.time} aria-invalid={submitted && !!errors.time} />
+            </label>
+          </div>
+          {#if submitted && errors.time}<p class="msg-error up">{t(errors.time)}</p>{/if}
+          {#if doseList.length > 1}<p class="note up doses">{t('remForm.doseTimes', { times: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(doseList) })}</p>{/if}
+        {:else if form.fixed === 'weekly'}
           <div class="field">
             <span id="days-label">{t('remForm.weekdays')}</span>
             <div class="weekdays" role="group" aria-labelledby="days-label">
@@ -429,7 +465,7 @@
           {#if form.yearMonth === 2 && yearDayN === 29}<p class="note up">{t('remForm.lastDayHint', { d: 29 })}</p>{/if}
         {/if}
         {#if submitted && errors.schedule}<p class="msg-error up">{t(errors.schedule)}</p>{/if}
-        <p class="note up">{t('remForm.fixedHint')}</p>
+        <p class="note up">{t(dosing ? 'remForm.doseHint' : 'remForm.fixedHint')}</p>
       {/if}
 
       <div class:grid2={form.rep !== 'once'} class="dates">
@@ -453,7 +489,9 @@
       </div>
       {#if submitted && errors.date && !started}<p class="msg-error up">{t(errors.date)}</p>{/if}
       {#if errors.end}<p class="msg-error up">{t(errors.end)}</p>{/if}
-      {#if !started && nextDate && nextDate !== form.startDate}<p class="note up">{t('remForm.firstDate', { date: fmt(nextDate) })}</p>{/if}
+      {#if !started && nextSlot && (dosing || nextSlot !== form.startDate)}
+        <p class="note up">{t(dosing ? 'remForm.firstDoseOn' : 'remForm.firstDate', { date: fmtSlot(nextSlot) })}</p>
+      {/if}
       {#if form.rep !== 'once'}
         {#if form.endDate}
           <button type="button" class="link up" onclick={() => form && (form.endDate = '')}>{t('remForm.removeEnd')}</button>
@@ -464,33 +502,47 @@
 
       {#if started}
         {#if changeNext}
-          <label class="field next">
-            <span>{t('remForm.nextDate')}</span>
-            <input class="input" type="date" bind:value={form.nextDate} aria-invalid={submitted && !!errors.date} />
-            {#if submitted && errors.date}<p class="msg-error">{t(errors.date)}</p>{/if}
-            {#if nextDate && nextDate !== form.nextDate}<p class="note">{t('remForm.firstDate', { date: fmt(nextDate) })}</p>{/if}
-          </label>
+          <div class:grid2={dosing} class="next">
+            <label class="field">
+              <span>{t('remForm.nextDate')}</span>
+              <input class="input" type="date" bind:value={form.nextDate} aria-invalid={submitted && !!errors.date} />
+            </label>
+            {#if dosing}
+              <label class="field">
+                <span>{t('remForm.nextDose')}</span>
+                <select class="input" bind:value={form.nextTime}>
+                  {#each doseList as x (x)}<option value={x}>{x}</option>{/each}
+                </select>
+              </label>
+            {/if}
+          </div>
+          {#if submitted && errors.date}<p class="msg-error up">{t(errors.date)}</p>{/if}
+          {#if nextSlot && nextSlot !== slotKey(form.nextDate, dosing ? form.nextTime : null)}
+            <p class="note up">{t(dosing ? 'remForm.firstDoseOn' : 'remForm.firstDate', { date: fmtSlot(nextSlot) })}</p>
+          {/if}
         {:else}
           <div class="next-row next">
-            <span>{t('remForm.nextLabel')}: <strong>{nextDate ? fmt(nextDate) : '—'}</strong></span>
+            <span>{t('remForm.nextLabel')}: <strong>{nextSlot ? fmtSlot(nextSlot) : '—'}</strong></span>
             <button type="button" class="link" onclick={() => (changeNext = true)}>{t('remForm.change')}</button>
           </div>
         {/if}
       {/if}
 
-      <div class="field">
-        <span id="time-label">{t('remForm.time')}</span>
-        <div class="seg" role="group" aria-labelledby="time-label">
-          <button type="button" aria-pressed={!form.timed} onclick={() => form && (form.timed = false)}>{t('remForm.allDay')}</button>
-          <button type="button" aria-pressed={form.timed} onclick={() => form && (form.timed = true)}>{t('remForm.atTime')}</button>
+      {#if !dosing}
+        <div class="field">
+          <span id="time-label">{t('remForm.time')}</span>
+          <div class="seg" role="group" aria-labelledby="time-label">
+            <button type="button" aria-pressed={!form.timed} onclick={() => form && (form.timed = false)}>{t('remForm.allDay')}</button>
+            <button type="button" aria-pressed={form.timed} onclick={() => form && (form.timed = true)}>{t('remForm.atTime')}</button>
+          </div>
         </div>
-      </div>
-      {#if form.timed}
-        <label class="field time">
-          <span class="sr-only">{t('remForm.time')}</span>
-          <input class="input" type="time" bind:value={form.time} aria-invalid={submitted && !!errors.time} />
-          {#if submitted && errors.time}<p class="msg-error">{t(errors.time)}</p>{/if}
-        </label>
+        {#if form.timed}
+          <label class="field time">
+            <span class="sr-only">{t('remForm.time')}</span>
+            <input class="input" type="time" bind:value={form.time} aria-invalid={submitted && !!errors.time} />
+            {#if submitted && errors.time}<p class="msg-error">{t(errors.time)}</p>{/if}
+          </label>
+        {/if}
       {/if}
 
       <label class="field">
@@ -519,9 +571,15 @@
     </ConfirmDialog>
 
     {#if card}
-      {#if gcal}
-        <a class="btn gcal" href={gcal} target="_blank" rel="noopener"><Icon name="calendar" size={20} />{t('remForm.gcal')}</a>
-        <p class="note">{t('remForm.gcalNote')}</p>
+      {#if gcal.length}
+        <div class="gcal">
+          {#each gcal as g (g.time)}
+            <a class="btn" href={g.url} target="_blank" rel="noopener">
+              <Icon name="calendar" size={20} />{g.time && gcal.length > 1 ? t('remForm.gcalAt', { time: g.time }) : t('remForm.gcal')}
+            </a>
+          {/each}
+        </div>
+        <p class="note">{t(gcal.length > 1 ? 'remForm.gcalDosesNote' : 'remForm.gcalNote')}</p>
       {/if}
 
       {#if history.length}
@@ -530,7 +588,7 @@
           {#each history as h (h.date + h.scheduledDate + h.skipped)}
             <li class="row">
               <span>
-                <span class="label">{fmt(h.skipped ? h.scheduledDate : h.date)}</span>
+                <span class="label">{fmt(h.skipped || h.scheduledTime ? h.scheduledDate : h.date)}{h.scheduledTime ? ` · ${h.scheduledTime}` : ''}</span>
                 <span class="sub">{petNames(h.petIds, petMap, locale())}</span>
               </span>
               <span class="right">
@@ -719,7 +777,13 @@
     color: var(--muted);
   }
   .gcal {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
     margin-top: 20px;
+  }
+  .gcal .btn {
+    margin: 0;
   }
   .link {
     min-height: 32px;

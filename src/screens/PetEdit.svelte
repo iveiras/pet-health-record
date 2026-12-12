@@ -252,10 +252,6 @@
         <span>{t('pet.allergies')}</span>
         <textarea bind:value={form.allergies} rows="2"></textarea>
       </label>
-      <label class="field">
-        <span>{t('pet.chronicMedication')}</span>
-        <textarea bind:value={form.chronicMedication} rows="2"></textarea>
-      </label>
 
       <div class="field">
         <span>{t('pet.color')}</span>
