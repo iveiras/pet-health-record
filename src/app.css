@@ -379,3 +379,96 @@ h2.section {
   border-color: var(--danger);
   color: var(--danger);
 }
+
+/* Handle at the top of the menus that cover part of the screen: drag it down to close them (lib/sheet.ts). */
+.sheet-grab {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 28px;
+  margin-bottom: 2px;
+  background: inherit;
+  cursor: grab;
+  touch-action: none;
+}
+.sheet-grab span {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0.55;
+}
+
+/* Filter chips of a list (one row that scrolls sideways) */
+.filter-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  scrollbar-width: none;
+}
+.filter-chips button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.filter-chips button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* Floating button to add to a list, above the bottom bar */
+.fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 26px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+}
+
+/* Printing (the vet summary's "Save as PDF"): light colours on white, no app chrome. */
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+  .app,
+  body {
+    background: var(--surface) !important;
+  }
+  nav,
+  .no-print,
+  .fab {
+    display: none !important;
+  }
+  .page {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  .card,
+  .list {
+    break-inside: auto;
+  }
+}

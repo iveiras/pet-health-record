@@ -34,13 +34,14 @@
     all.filter((c) => (!contextPet() || c.petIds.includes(contextPet()!)) && (!typeKey || reminderTypeKey(c) === typeKey)),
   );
   const sections = $derived.by(() => {
-    const s = { overdue: [] as ReminderCard[], week: [] as ReminderCard[], later: [] as ReminderCard[] };
+    const s = { overdue: [] as ReminderCard[], today: [] as ReminderCard[], week: [] as ReminderCard[], later: [] as ReminderCard[] };
     for (const c of shown) s[dueInfo(c.nextDate, dueTime(c), $clock).bucket].push(c);
     return [
-      { key: 'overdue', title: 'rem.overdue', cards: s.overdue },
+      { key: 'overdue', title: 'rem.overdue', hint: 'rem.overdueHint', cards: s.overdue },
+      { key: 'today', title: 'rem.today', cards: s.today },
       { key: 'week', title: 'rem.thisWeek', cards: s.week },
       { key: 'later', title: 'rem.later', cards: s.later },
-    ] as { key: string; title: MessageKey; cards: ReminderCard[] }[];
+    ] as { key: string; title: MessageKey; hint?: MessageKey; cards: ReminderCard[] }[];
   });
 
 </script>
@@ -56,7 +57,7 @@
   </div>
 
   {#if types.length > 1}
-    <div class="chips" role="group" aria-label={t('rem.typeFilter')}>
+    <div class="filter-chips" role="group" aria-label={t('rem.typeFilter')}>
       <button type="button" aria-pressed={typeKey === null} onclick={() => (typeKey = null)}>{t('rem.allTypes')}</button>
       {#each types as [k, name] (k)}
         <button type="button" aria-pressed={typeKey === k} onclick={() => (typeKey = typeKey === k ? null : k)}>{name}</button>
@@ -73,6 +74,7 @@
     {#each sections as s (s.key)}
       {#if s.cards.length}
         <h2 class="section">{t(s.title)}</h2>
+        {#if s.hint}<p class="note hint">{t(s.hint)}</p>{/if}
         {#each s.cards as c (c.key)}
           <ReminderItem card={c} pets={petMap} />
         {/each}
@@ -84,54 +86,14 @@
 </main>
 
 <style>
+  .hint {
+    margin: -4px 0 8px;
+  }
   .seg {
     margin-bottom: 10px;
   }
-  .chips {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    margin-bottom: 4px;
-    scrollbar-width: none;
-  }
-  .chips button {
-    flex: none;
-    min-height: 40px;
-    padding: 0 12px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 14px;
-    white-space: nowrap;
-  }
-  .chips button[aria-pressed='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent);
-    font-weight: 600;
-  }
   .empty {
     margin-top: 16px;
-  }
-  .fab {
-    position: fixed;
-    right: 16px;
-    bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px);
-    z-index: 15;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 52px;
-    padding: 0 20px;
-    border-radius: 26px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 700;
-    text-decoration: none;
-    box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
   }
   .page {
     padding-bottom: calc(var(--nav-h) + 100px);

@@ -10,6 +10,7 @@ describe('bottom bar', () => {
   it('lights the centre pet button on a pet screen and Overview elsewhere', () => {
     expect(tabOf(r(href.pet(ID)))).toBe('pet');
     expect(tabOf(r(href.weightNew(ID)))).toBe('pet');
+    for (const h of [href.history(ID), href.historyNew(ID), href.historyEdit(ID, 'e1'), href.summary(ID)]) expect(tabOf(r(h))).toBe('pet');
     expect(tabOf(r(href.home))).toBe('home');
     expect(tabOf(r(href.weights))).toBe('home');
     expect(tabOf(r(href.petNew))).toBe('home');
@@ -20,6 +21,9 @@ describe('bottom bar', () => {
   it('gives the centre button the right job on each screen', () => {
     expect(pickerModeOf(r(href.pet(ID)))).toBe('switch');
     expect(pickerModeOf(r(href.petWeight(ID)))).toBe('switch');
+    expect(pickerModeOf(r(href.history(ID)))).toBe('switch');
+    expect(pickerModeOf(r(href.summary(ID)))).toBe('switch');
+    expect(pickerModeOf(r(href.historyNew(ID)))).toBe('disabled');
     expect(pickerModeOf(r(href.reminders))).toBe('filter');
     expect(pickerModeOf(r(href.sittings))).toBe('filter');
     expect(pickerModeOf(r(href.home))).toBe('open');
@@ -31,6 +35,8 @@ describe('bottom bar', () => {
   it('keeps the section when switching pets', () => {
     expect(sameSection(r(href.petWeight(ID)), OTHER)).toBe(href.petWeight(OTHER));
     expect(sameSection(r(href.pet(ID)), OTHER)).toBe(href.pet(OTHER));
+    expect(sameSection(r(href.history(ID)), OTHER)).toBe(href.history(OTHER));
+    expect(sameSection(r(href.summary(ID)), OTHER)).toBe(href.summary(OTHER));
   });
 });
 
@@ -53,9 +59,13 @@ describe('reminder and weight routes', () => {
   it('parses the reminder screens and keeps them under the Reminders tab', () => {
     expect(parse(href.reminders)).toEqual({ name: 'reminders', view: 'list' });
     expect(parse(href.remindersCalendar)).toEqual({ name: 'reminders', view: 'calendar' });
-    expect(parse(href.reminderNew)).toEqual({ name: 'reminderNew' });
+    expect(parse(href.reminderNew)).toEqual({ name: 'reminderNew', type: null });
+    expect(parse(href.reminderNewTreatment)).toEqual({ name: 'reminderNew', type: 'treatment' });
+    expect(parse(href.historyEdit(ID, 'e1'))).toEqual({ name: 'historyForm', id: ID, entryId: 'e1' });
+    expect(parse(href.historyNew(ID))).toEqual({ name: 'historyForm', id: ID, entryId: null });
     expect(parse(href.reminderEdit('r1'))).toEqual({ name: 'reminderEdit', reminderId: 'r1' });
-    expect(parse(href.reminderDone('r1'))).toEqual({ name: 'reminderDone', reminderId: 'r1' });
+    expect(parse(href.reminderDone('r1'))).toEqual({ name: 'reminderDone', reminderId: 'r1', skip: false });
+    expect(parse(href.reminderSkip('r1'))).toEqual({ name: 'reminderDone', reminderId: 'r1', skip: true });
     expect(tabOf(parse(href.reminderDone('r1')))).toBe('reminders');
     expect(pickerModeOf(parse(href.remindersCalendar))).toBe('filter');
     expect(pickerModeOf(parse(href.reminderNew))).toBe('disabled');

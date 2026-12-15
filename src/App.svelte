@@ -6,6 +6,8 @@
   import { currentRoute, petOf, pickerModeOf, startRouter } from './lib/router.svelte';
   import { contextPet, followRoute } from './lib/petContext.svelte';
   import { updateBarColor } from './lib/appearance.svelte';
+  import History from './screens/History.svelte';
+  import HistoryForm from './screens/HistoryForm.svelte';
   import Home from './screens/Home.svelte';
   import Import from './screens/Import.svelte';
   import PetEdit from './screens/PetEdit.svelte';
@@ -16,6 +18,7 @@
   import ReminderForm from './screens/ReminderForm.svelte';
   import Reminders from './screens/Reminders.svelte';
   import Settings from './screens/Settings.svelte';
+  import Summary from './screens/Summary.svelte';
   import WeightForm from './screens/WeightForm.svelte';
   import WeightsAll from './screens/WeightsAll.svelte';
 
@@ -53,19 +56,31 @@
     {#key `${route.id}/${route.weightId}`}
       <WeightForm id={route.id} weightId={route.weightId} />
     {/key}
+  {:else if route.name === 'history'}
+    {#key route.id}
+      <History id={route.id} />
+    {/key}
+  {:else if route.name === 'historyForm'}
+    {#key `${route.id}/${route.entryId}`}
+      <HistoryForm id={route.id} entryId={route.entryId} />
+    {/key}
+  {:else if route.name === 'summary'}
+    {#key route.id}
+      <Summary id={route.id} />
+    {/key}
   {:else if route.name === 'weights'}
     <WeightsAll from={route.from} />
   {:else if route.name === 'reminders'}
     <Reminders view={route.view} />
   {:else if route.name === 'reminderNew'}
-    <ReminderForm reminderId={null} />
+    <ReminderForm reminderId={null} presetType={route.type} />
   {:else if route.name === 'reminderEdit'}
     {#key route.reminderId}
       <ReminderForm reminderId={route.reminderId} />
     {/key}
   {:else if route.name === 'reminderDone'}
-    {#key route.reminderId}
-      <ReminderDone reminderId={route.reminderId} />
+    {#key `${route.reminderId}/${route.skip}`}
+      <ReminderDone reminderId={route.reminderId} startSkip={route.skip} />
     {/key}
   {:else if route.name === 'sittings'}
     <Placeholder title="nav.sittings" text="placeholder.sittings" filterable />

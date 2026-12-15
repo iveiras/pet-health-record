@@ -16,12 +16,13 @@
   const left = $derived(card.endCount ? cardRemaining(card, $counts ?? new Map()) : null);
   const due = $derived(dueInfo(card.nextDate, dueTime(card), $clock));
   const overdue = $derived(due.bucket === 'overdue');
+  const isToday = $derived(due.bucket === 'today');
   const first = $derived(card.records[0].id);
   // Fixed dates (or doses) that went by without being marked are still pending.
   const unmarked = $derived(overdue ? pendingSlots(card, $clock, left ?? Infinity).length : 0);
 </script>
 
-<article class="card reminder" class:overdue>
+<article class="card reminder" class:overdue class:today={isToday}>
   <div class="top">
     <div class="what">
       <h3>{card.name}</h3>
@@ -46,6 +47,7 @@
   <div class="actions">
     <a class="btn primary small" href={href.reminderDone(first)}>{t('rem.markDone')}</a>
     <a class="btn small" href={href.reminderEdit(first)}>{t('common.edit')}</a>
+    <a class="skip" href={href.reminderSkip(first)}>{t('rem.skip')}</a>
   </div>
 </article>
 
@@ -54,8 +56,20 @@
     margin-bottom: 8px;
     padding: 12px;
   }
+  /* Gone by and still unresolved: a red tint and edge. Due today: the accent's. */
   .reminder.overdue {
-    border-color: var(--danger);
+    background: var(--error-bg);
+    border-color: var(--error-border);
+    box-shadow: inset 4px 0 0 var(--danger);
+  }
+  .reminder.today {
+    background: var(--today-bg);
+    border-color: var(--accent);
+    box-shadow: inset 4px 0 0 var(--accent);
+  }
+  .today .due {
+    color: var(--accent);
+    font-weight: 700;
   }
   .top {
     display: flex;
@@ -114,5 +128,17 @@
   }
   .actions .btn:not(.primary) {
     width: auto;
+  }
+  /* Skipping is the quiet option: a small text link. */
+  .skip {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 </style>

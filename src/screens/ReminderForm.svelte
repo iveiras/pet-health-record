@@ -45,7 +45,8 @@
   } from '../lib/schema';
 
   /** `null` creates a reminder; otherwise any record id of the card being edited. */
-  let { reminderId }: { reminderId: string | null } = $props();
+  // presetType: a new reminder of that type (e.g. a treatment, from the medical history).
+  let { reminderId, presetType = null }: { reminderId: string | null; presetType?: 'treatment' | null } = $props();
 
   const reminders = remindersQuery();
   const completions = completionsQuery();
@@ -97,7 +98,7 @@
       const d = today();
       form = {
         name: '',
-        type: 'vaccine',
+        type: presetType ?? 'vaccine',
         customTypeId: null,
         newType: null,
         notes: '',
@@ -108,7 +109,7 @@
         recurrence: null,
         endDate: null,
         endCount: null,
-        onLate: defaultOnLate('vaccine'),
+        onLate: defaultOnLate(presetType ?? 'vaccine'),
         onLateChosen: false,
         nextDate: d,
         nextTime: '09:00',

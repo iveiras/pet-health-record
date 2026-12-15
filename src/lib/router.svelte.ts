@@ -11,10 +11,15 @@ export type Route =
   /** `from`: coming from a single weight, with its pet, date and weight already typed. */
   | { name: 'weights'; from: { petId: string; date: string; kg: string } | null }
   | { name: 'petNew' }
+  | { name: 'history'; id: string }
+  | { name: 'historyForm'; id: string; entryId: string | null }
+  | { name: 'summary'; id: string }
   | { name: 'reminders'; view: 'list' | 'calendar' }
-  | { name: 'reminderNew' }
+  /** `type`: opened to create a reminder of that type (e.g. a treatment, from the history). */
+  | { name: 'reminderNew'; type: 'treatment' | null }
   | { name: 'reminderEdit'; reminderId: string }
-  | { name: 'reminderDone'; reminderId: string }
+  /** `skip`: opened to skip this one (the list's "Skip"), not to mark it as done. */
+  | { name: 'reminderDone'; reminderId: string; skip: boolean }
   | { name: 'sittings' }
   | { name: 'settings' }
   | { name: 'import' };
@@ -27,6 +32,12 @@ export function parse(hash: string): Route {
       if (!parts[1]) return { name: 'home' };
       const id = decodeURIComponent(parts[1]);
       if (parts[2] === 'edit') return { name: 'petEdit', id };
+      if (parts[2] === 'history') {
+        if (parts[3] === 'new') return { name: 'historyForm', id, entryId: null };
+        if (parts[3]) return { name: 'historyForm', id, entryId: decodeURIComponent(parts[3]) };
+        return { name: 'history', id };
+      }
+      if (parts[2] === 'summary') return { name: 'summary', id };
       if (parts[2] === 'weight') {
         if (parts[3] === 'new') return { name: 'weightForm', id, weightId: null };
         if (parts[3]) return { name: 'weightForm', id, weightId: decodeURIComponent(parts[3]) };
@@ -45,9 +56,10 @@ export function parse(hash: string): Route {
     case 'reminders': {
       if (!parts[1]) return { name: 'reminders', view: 'list' };
       if (parts[1] === 'calendar') return { name: 'reminders', view: 'calendar' };
-      if (parts[1] === 'new') return { name: 'reminderNew' };
+      if (parts[1] === 'new') return { name: 'reminderNew', type: new URLSearchParams(query).get('type') === 'treatment' ? 'treatment' : null };
       const reminderId = decodeURIComponent(parts[1]);
-      return parts[2] === 'done' ? { name: 'reminderDone', reminderId } : { name: 'reminderEdit', reminderId };
+      if (parts[2] === 'done') return { name: 'reminderDone', reminderId, skip: new URLSearchParams(query).has('skip') };
+      return { name: 'reminderEdit', reminderId };
     }
     case 'sittings':
       return { name: 'sittings' };
@@ -69,11 +81,17 @@ export const href = {
   /** The multi-pet weights form, carrying what was typed in a single weight. */
   weightsFrom: (petId: string, date: string, kg: string) => `#/weights?${new URLSearchParams({ pet: petId, date, kg })}`,
   petNew: '#/pets/new',
+  history: (id: string) => `#/pet/${encodeURIComponent(id)}/history`,
+  historyNew: (id: string) => `#/pet/${encodeURIComponent(id)}/history/new`,
+  historyEdit: (id: string, entryId: string) => `#/pet/${encodeURIComponent(id)}/history/${encodeURIComponent(entryId)}`,
+  summary: (id: string) => `#/pet/${encodeURIComponent(id)}/summary`,
   reminders: '#/reminders',
   remindersCalendar: '#/reminders/calendar',
   reminderNew: '#/reminders/new',
+  reminderNewTreatment: '#/reminders/new?type=treatment',
   reminderEdit: (id: string) => `#/reminders/${encodeURIComponent(id)}`,
   reminderDone: (id: string) => `#/reminders/${encodeURIComponent(id)}/done`,
+  reminderSkip: (id: string) => `#/reminders/${encodeURIComponent(id)}/done?skip`,
   sittings: '#/sittings',
   settings: '#/settings',
   import: '#/settings/import',
@@ -91,6 +109,9 @@ export function tabOf(r: Route): Tab {
     case 'petEdit':
     case 'petWeight':
     case 'weightForm':
+    case 'history':
+    case 'historyForm':
+    case 'summary':
       return 'pet';
     case 'reminders':
     case 'sittings':
@@ -122,6 +143,8 @@ export function pickerModeOf(r: Route): PickerMode {
   switch (r.name) {
     case 'pet':
     case 'petWeight':
+    case 'history':
+    case 'summary':
       return 'switch';
     case 'reminders':
     case 'sittings':
@@ -135,7 +158,8 @@ export function pickerModeOf(r: Route): PickerMode {
 }
 
 /** The same section of another pet (used when switching pets from the centre button). */
-export const sameSection = (r: Route, id: string) => (r.name === 'petWeight' ? href.petWeight(id) : href.pet(id));
+export const sameSection = (r: Route, id: string) =>
+  r.name === 'petWeight' ? href.petWeight(id) : r.name === 'history' ? href.history(id) : r.name === 'summary' ? href.summary(id) : href.pet(id);
 
 /** The pet a route belongs to (for its colour theme), if any. */
 export const petOf = (r: Route) => ('id' in r ? r.id : undefined);

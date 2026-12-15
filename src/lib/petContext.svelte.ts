@@ -22,6 +22,9 @@ export function followRoute(r: Route) {
     case 'petEdit':
     case 'petWeight':
     case 'weightForm':
+    case 'history':
+    case 'historyForm':
+    case 'summary':
       state.petId = r.id;
       break;
     case 'home':

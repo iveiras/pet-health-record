@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import PetTag from '../lib/components/PetTag.svelte';
@@ -34,7 +35,8 @@
     type ReminderCard,
   } from '../lib/schema';
 
-  let { reminderId }: { reminderId: string } = $props();
+  // startSkip: opened from the list's "Skip", so it starts in skip mode.
+  let { reminderId, startSkip = false }: { reminderId: string; startSkip?: boolean } = $props();
 
   const reminders = remindersQuery();
   const pets = petsQuery();
@@ -52,8 +54,8 @@
   // Hourly series that shift are counted from the time of the dose: asked, now by default.
   let time = $state(slotParts(nowSlot())[1] ?? '00:00');
   let note = $state('');
-  // Done, or skip this repetition (repeating reminders only): the series then keeps its rhythm.
-  let skip = $state(false);
+  // Done, or skip this one: a series keeps its rhythm, a one-off reminder ends.
+  let skip = $state(untrack(() => startSkip));
   // Fixed dates (or doses): the pending ones, all ticked to begin with.
   let dates = $state<string[]>([]);
   let ticked = $state<string[]>([]);
@@ -155,12 +157,10 @@
     </div>
 
     <form onsubmit={onConfirm} novalidate>
-      {#if card.recurrence}
-        <div class="seg mode" role="group" aria-label={t('done.mode')}>
-          <button type="button" aria-pressed={!skip} onclick={() => (skip = false)}>{t('done.modeDone')}</button>
-          <button type="button" aria-pressed={skip} onclick={() => (skip = true)}>{t('done.modeSkip')}</button>
-        </div>
-      {/if}
+      <div class="seg mode" role="group" aria-label={t('done.mode')}>
+        <button type="button" aria-pressed={!skip} onclick={() => (skip = false)}>{t('done.modeDone')}</button>
+        <button type="button" aria-pressed={skip} onclick={() => (skip = true)}>{t('done.modeSkip')}</button>
+      </div>
       {#if card.petIds.length > 1}
         <h2 class="section">{t('done.pets')}</h2>
         {#if fromFilter && petMap.get(fromFilter)}
@@ -212,7 +212,11 @@
         {/if}
       {:else if skip}
         <div class="card shift date" role="status">
-          {planned ? t('done.skipNext', { date: fmtSlot(slotOf(card)), next: fmtSlot(planned) }) : t('done.skipEnds', { date: fmtSlot(slotOf(card)) })}
+          {#if planned}
+            {t('done.skipNext', { date: fmtSlot(slotOf(card)), next: fmtSlot(planned) })}
+          {:else}
+            {t(card.recurrence ? 'done.skipEnds' : 'done.skipOnce', { date: fmtSlot(slotOf(card)) })}
+          {/if}
         </div>
       {:else}
       <div class:grid2={doses}>
