@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { t } from '../i18n/index.svelte';
+  import { sheet } from '../sheet';
 
   let {
     open = $bindable(false),
@@ -23,7 +24,7 @@
   let dialog: HTMLDialogElement | undefined = $state();
   const titleId = `dlg-${Math.random().toString(36).slice(2, 8)}`;
 
-  // A native modal dialog: focus stays inside, Escape and the back gesture close it.
+  // A native modal dialog: focus stays inside; Escape, the back gesture and a tap outside close it.
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
@@ -31,7 +32,7 @@
   });
 </script>
 
-<dialog bind:this={dialog} aria-labelledby={titleId} onclose={() => (open = false)}>
+<dialog bind:this={dialog} aria-labelledby={titleId} onclose={() => (open = false)} use:sheet>
   <h2 id={titleId}>{title}</h2>
   <div class="body">{@render children?.()}</div>
   <div class="actions">

@@ -141,7 +141,9 @@ export const Completion = z
   .strict();
 
 /* ───────────────────────── Medical history ─────────────────────────
- * A multi-day treatment is an entry with `endDate` and `dosage`.
+ * Milestones (consultations, diagnoses, vaccines, tests, surgeries…). Treatments are the
+ * Treatment reminders (their series is the treatment period, with its doses); an entry of type
+ * `treatment` records one with no doses to follow (e.g. a past one), with `endDate` and `dosage`.
  * "Ongoing" = date <= today <= endDate (derived).
  */
 export const HistoryEntry = z
@@ -898,8 +900,11 @@ export function dueInfo(nextDate: string, time: string | null = null, now = nowS
   const [day, clock] = slotParts(now);
   const days = daysBetween(day, nextDate);
   const late = days < 0 || (days === 0 && !!time && !!clock && time < clock);
-  return { days, bucket: late ? 'overdue' : days <= 7 ? 'week' : 'later' } as const;
+  // overdue: gone by unresolved (to do or skip); today: still to come today; week: within 7 days.
+  const bucket = late ? 'overdue' : days === 0 ? 'today' : days <= 7 ? 'week' : 'later';
+  return { days, bucket } as { days: number; bucket: DueBucket };
 }
+export type DueBucket = 'overdue' | 'today' | 'week' | 'later';
 
 /** The pet records to write when the form is saved (a new group when `card` is null). */
 export function planReminderSave(def: ReminderDef, petIds: string[], card: ReminderCard | null, group: Reminder[], at = now()): Reminder[] {
@@ -965,11 +970,13 @@ export function completeCard(card: ReminderCard, petIds: string[], actual: strin
 }
 
 /**
- * Shifting series: skips the next repetition of the chosen pets. Nothing is done, and the series
- * keeps its rhythm (counted from when it was due, whatever the day it is decided).
+ * Skips the next repetition of the chosen pets: nothing is done. A series that shifts keeps its
+ * rhythm (counted from when it was due, whatever the day it is decided); a reminder that does not
+ * repeat ends, like when it is done.
  */
 export function skipCard(card: ReminderCard, petIds: string[], decidedOn = today(), note = '', counts = new Map<string, number>()) {
-  if (!card.recurrence || card.onLate !== 'shift') throw new Error('only shifting series are skipped this way');
+  // Series that keep their dates skip by marking dates (completeFixed). A one-off reminder skipped ends.
+  if (keepsDates(card)) throw new Error('series that keep their dates are skipped with completeFixed');
   const next = nextSlotAfter(card, slotOf(card), null);
   const recs = card.records.filter((r) => petIds.includes(r.petId));
   return {
@@ -1155,8 +1162,162 @@ export function lastWeightBefore(all: WeightEntry[], petId: string, date: string
 export const sortedWeights = (all: WeightEntry[], petId: string) =>
   all.filter((w) => !w.deletedAt && w.petId === petId).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
 
-/* ───────────────────────── Rules: medical history ───────────────────────── */
+/* ───────────────────────── Rules: medical history ─────────────────────────
+ * The timeline mixes the pet's entries with its treatments: each series of a Treatment reminder
+ * is a treatment period (start → end, doses done and skipped). Nothing is entered twice.
+ */
+export const HISTORY_TYPES = HistoryEntry.shape.type.options;
+export type HistoryType = (typeof HISTORY_TYPES)[number];
+
 export const isOngoing = (e: HistoryEntry, day = today()) => !e.deletedAt && e.endDate !== null && e.date <= day && day <= e.endDate;
+
+/** An entry of the timeline. `start`/`end` are what is shown and sorted by. */
+export type EntryItem = { kind: 'entry'; key: string; type: HistoryType; start: string; end: string | null; ongoing: boolean; entry: HistoryEntry };
+/** A Treatment reminder series of the pet, seen as a period. */
+export type TreatmentPeriod = {
+  kind: 'treatment';
+  key: string;
+  type: 'treatment';
+  start: string;
+  /** End date, or for a finished series its last completion; null while it has no end. */
+  end: string | null;
+  ongoing: boolean;
+  /** Not started yet: listed with the ongoing ones, not in the timeline. */
+  upcoming: boolean;
+  done: number;
+  skipped: number;
+  reminder: Reminder;
+};
+export type TimelineItem = EntryItem | TreatmentPeriod;
+
+/** The pet's Treatment series as periods (every series, finished ones included). */
+export function treatmentPeriods(reminders: Reminder[], completions: Completion[], petId: string, day = today()): TreatmentPeriod[] {
+  const mine = reminders.filter((r) => !r.deletedAt && r.petId === petId && r.type === 'treatment');
+  const byReminder = new Map<string, Completion[]>();
+  for (const c of completions) if (!c.deletedAt) byReminder.set(c.reminderId, [...(byReminder.get(c.reminderId) ?? []), c]);
+  return mine.map((r) => {
+    const cs = byReminder.get(r.id) ?? [];
+    const last = cs.reduce<string | null>((m, c) => (m === null || c.date > m ? c.date : m), null);
+    return {
+      kind: 'treatment',
+      key: `t:${r.id}`,
+      type: 'treatment',
+      start: r.startDate,
+      end: r.endDate ?? (r.active ? null : last),
+      ongoing: r.active && r.startDate <= day,
+      upcoming: r.active && r.startDate > day,
+      done: cs.filter((c) => !c.skipped).length,
+      skipped: cs.filter((c) => c.skipped).length,
+      reminder: r,
+    };
+  });
+}
+
+const entryItem = (e: HistoryEntry, day: string): EntryItem => ({
+  kind: 'entry',
+  key: `e:${e.id}`,
+  type: e.type,
+  start: e.date,
+  end: e.type === 'treatment' ? e.endDate : null,
+  ongoing: e.type === 'treatment' && isOngoing(e, day),
+  entry: e,
+});
+
+/** Newest first: by start, then by end (open ends first), entries before treatments on a tie. */
+const byStartDesc = (a: TimelineItem, b: TimelineItem) =>
+  b.start.localeCompare(a.start) || (b.end ?? '9999').localeCompare(a.end ?? '9999') || a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key);
+
+/**
+ * The pet's timeline: its live entries and its treatment periods that have started, newest first;
+ * and the treatments in course (ongoing first, then those about to start).
+ */
+export function historyTimeline(entries: HistoryEntry[], reminders: Reminder[], completions: Completion[], petId: string, day = today()) {
+  const items: TimelineItem[] = [
+    ...entries.filter((e) => !e.deletedAt && e.petId === petId).map((e) => entryItem(e, day)),
+    ...treatmentPeriods(reminders, completions, petId, day),
+  ];
+  const timeline = items.filter((i) => !(i.kind === 'treatment' && i.upcoming)).sort(byStartDesc);
+  const current = items
+    .filter((i) => i.ongoing || (i.kind === 'treatment' && i.upcoming))
+    .sort((a, b) => Number(!a.ongoing) - Number(!b.ongoing) || a.start.localeCompare(b.start) || a.key.localeCompare(b.key));
+  return { timeline, current };
+}
+
+/** Problems still open: health logs without an end (or ending later) and body marks not removed or closed. */
+export type ActiveProblem = { kind: 'log'; since: string; log: HealthLog } | { kind: 'mark'; since: string; mark: BodyMark; status: string };
+
+export function activeProblems(t: Pick<Tables, 'healthLogs' | 'bodyMarks' | 'bodyMarkNotes'>, petId: string, day = today()): ActiveProblem[] {
+  const logs = t.healthLogs
+    .filter((l) => !l.deletedAt && l.petId === petId && l.startDate <= day && (l.endDate === null || l.endDate >= day))
+    .map((log): ActiveProblem => ({ kind: 'log', since: log.startDate, log }));
+  const marks = t.bodyMarks
+    .filter((m) => !m.deletedAt && m.petId === petId)
+    .map((mark): ActiveProblem => ({ kind: 'mark', since: mark.detectedDate, mark, status: bodyMarkStatus(mark, t.bodyMarkNotes) }))
+    .filter((p) => p.kind === 'mark' && !isMarkClosed(p.status));
+  return [...logs, ...marks].sort((a, b) => b.since.localeCompare(a.since));
+}
+
+/** What a vet needs to know, for the short and the extended summaries (the extended one adds the timeline and the latest dates). */
+export type PetSummary = {
+  pet: Pet;
+  latestWeight: WeightEntry | null;
+  current: TimelineItem[];
+  problems: ActiveProblem[];
+  /** Entries marked as relevant, newest first. */
+  milestones: EntryItem[];
+  timeline: TimelineItem[];
+  /** Latest date something was done, per reminder type key (vaccine, other:<id>…; not treatments or food), newest first. */
+  lastDates: [string, string][];
+};
+
+export function petSummary(
+  t: Pick<Tables, 'weights' | 'reminders' | 'completions' | 'history' | 'healthLogs' | 'bodyMarks' | 'bodyMarkNotes'>,
+  pet: Pet,
+  day = today(),
+): PetSummary {
+  const { timeline, current } = historyTimeline(t.history, t.reminders, t.completions, pet.id, day);
+  const weights = sortedWeights(t.weights, pet.id);
+  return {
+    pet,
+    latestWeight: weights.at(-1) ?? null,
+    current,
+    problems: activeProblems(t, pet.id, day),
+    milestones: timeline.filter((i): i is EntryItem => i.kind === 'entry' && i.entry.relevant),
+    timeline,
+    // Treatments are already in the timeline, and food purchases say nothing to a vet.
+    lastDates: [...lastDatesByType(t.reminders, t.completions, pet.id)]
+      .filter(([key]) => key !== 'treatment' && key !== 'food')
+      .sort((a, b) => b[1].localeCompare(a[1]) || a[0].localeCompare(b[0])),
+  };
+}
+
+/** What the history form edits. */
+export type HistoryInput = Pick<HistoryEntry, 'petId' | 'date' | 'endDate' | 'type' | 'title' | 'dosage' | 'description' | 'clinic' | 'relevant'>;
+
+/** Cleans what the form gives: trimmed texts; the end and the dosage only for treatments. */
+export function cleanHistoryInput(i: HistoryInput): HistoryInput {
+  const treatment = i.type === 'treatment';
+  return {
+    petId: i.petId,
+    date: i.date,
+    endDate: treatment && i.endDate ? i.endDate : null,
+    type: i.type,
+    title: i.title.trim(),
+    dosage: treatment ? i.dosage.trim() : '',
+    description: i.description.trim(),
+    clinic: i.clinic.trim(),
+    relevant: i.relevant,
+  };
+}
+
+/** Problems in the form: a title, a date not in the future, and an end not before the start. */
+export function historyErrors(i: HistoryInput, day = today()) {
+  return {
+    title: !i.title.trim(),
+    date: !/^\d{4}-\d{2}-\d{2}$/.test(i.date) || i.date > day,
+    end: i.type === 'treatment' && !!i.endDate && (!/^\d{4}-\d{2}-\d{2}$/.test(i.endDate) || i.endDate < i.date),
+  };
+}
 
 /* ───────────────────────── Rules: diet ───────────────────────── */
 export type Meal = { date: string; meal: number; variantId: string | null; change: DietSegment['change']; segmentId: string | null };

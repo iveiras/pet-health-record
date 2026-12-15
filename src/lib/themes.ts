@@ -114,6 +114,15 @@ export function nextPalette(usedThemes: string[]): PaletteId {
   return PALETTE_ORDER.find((p) => !usedThemes.includes(p)) ?? PALETTE_ORDER[usedThemes.length % PALETTE_ORDER.length];
 }
 
+/** `a` laid over `b` at `share` opacity (#RRGGBB in, #RRGGBB out). */
+export function mixHex(a: string, b: string, share: number): string {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16);
+  return '#' + [1, 3, 5].map((i) => Math.round(ch(a, i) * share + ch(b, i) * (1 - share)).toString(16).padStart(2, '0').toUpperCase()).join('');
+}
+
+/** Background of what is due today: a light tint of the accent (the app's or the pet's) over the surface. */
+export const todayBg = (accent: string, surface: string) => mixHex(accent, surface, 0.09);
+
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const pair = (l: string, d: string) => `light-dark(${l}, ${d})`;
 
@@ -123,9 +132,18 @@ const pair = (l: string, d: string) => `light-dark(${l}, ${d})`;
  */
 export function themeCss(supportsLightDark = true): string {
   const v = supportsLightDark ? pair : (l: string) => l;
-  const app = (Object.keys(APP.light) as (keyof AppTokens)[]).map((k) => `--${kebab(k)}:${v(APP.light[k], APP.dark[k])};`).join('');
+  const today = (accent: Record<Mode, string>) => `--today-bg:${v(todayBg(accent.light, APP.light.surface), todayBg(accent.dark, APP.dark.surface))};`;
+  const app =
+    (Object.keys(APP.light) as (keyof AppTokens)[]).map((k) => `--${kebab(k)}:${v(APP.light[k], APP.dark[k])};`).join('') +
+    today({ light: APP.light.accent, dark: APP.dark.accent });
   const pets = Object.entries(PET_THEMES)
-    .map(([name, p]) => `[data-pet-theme='${name}']{` + (Object.keys(p.light) as (keyof PetPalette)[]).map((k) => `--${k}:${v(p.light[k], p.dark[k])};`).join('') + '}')
+    .map(
+      ([name, p]) =>
+        `[data-pet-theme='${name}']{` +
+        (Object.keys(p.light) as (keyof PetPalette)[]).map((k) => `--${k}:${v(p.light[k], p.dark[k])};`).join('') +
+        today({ light: p.light.accent, dark: p.dark.accent }) +
+        '}',
+    )
     .join('');
   return `:root{${app}}${pets}`;
 }

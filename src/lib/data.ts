@@ -6,6 +6,9 @@ import { liveQuery } from 'dexie';
 import { derived, writable, type Readable } from 'svelte/store';
 import type { ProcessedPhoto } from './image';
 import {
+  cleanHistoryInput,
+  HistoryEntry as HistorySchema,
+  type HistoryInput,
   completeCard,
   completeFixed,
   completionCounts,
@@ -396,3 +399,39 @@ export async function deleteReminderCard(card: ReminderCard) {
 }
 
 export type { Pet, WeightEntry };
+
+/* ───────── Medical history ───────── */
+
+/** Every live history entry, of every pet. */
+export const historyQuery = shared(async () => (await db.history.toArray()).filter((e) => !e.deletedAt));
+
+/** Health logs, body marks and their notes (for the active problems of the summaries). */
+export const problemsQuery = shared(async () => ({
+  healthLogs: (await db.healthLogs.toArray()).filter((r) => !r.deletedAt),
+  bodyMarks: (await db.bodyMarks.toArray()).filter((r) => !r.deletedAt),
+  bodyMarkNotes: (await db.bodyMarkNotes.toArray()).filter((r) => !r.deletedAt),
+}));
+
+export const getHistoryEntry = async (id: string) => {
+  const e = await db.history.get(id);
+  return e && !e.deletedAt ? e : undefined;
+};
+
+/** Creates an entry, or updates it when `id` is given. Returns its id. */
+export async function saveHistoryEntry(input: HistoryInput, id?: string): Promise<string> {
+  const clean = cleanHistoryInput(plain(input));
+  if (id) {
+    const cur = await db.history.get(id);
+    if (!cur) throw new Error('entry not found');
+    await db.history.put(HistorySchema.parse(touch({ ...cur, ...clean })));
+    return id;
+  }
+  const entry = HistorySchema.parse({ ...newRecord(), ...clean });
+  await db.history.add(entry);
+  return entry.id;
+}
+
+export async function deleteHistoryEntry(id: string) {
+  const cur = await db.history.get(id);
+  if (cur && !cur.deletedAt) await db.history.put(touch({ ...cur, deletedAt: now() }));
+}

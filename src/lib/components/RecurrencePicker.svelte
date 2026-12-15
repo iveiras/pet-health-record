@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sheet } from '../sheet';
   import Icon from './Icon.svelte';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
@@ -118,7 +119,7 @@
   <Icon name="chevron" size={18} />
 </button>
 
-<dialog bind:this={menu} class="sheet" aria-labelledby="rec-menu-title">
+<dialog bind:this={menu} class="sheet" aria-labelledby="rec-menu-title" use:sheet={{ grab: true }}>
   <h2 id="rec-menu-title">{t('rec.title')}</h2>
   <div class="options" role="radiogroup" aria-labelledby="rec-menu-title">
     <button type="button" role="radio" aria-checked={!recurrence} onclick={() => pick(null)}><span class="dot"></span>{t('rec.none')}</button>
@@ -261,7 +262,7 @@
     max-width: 520px;
     margin: auto auto 0;
     border-radius: 20px 20px 0 0;
-    padding: 14px 0 8px;
+    padding: 0 0 8px;
     max-height: 85vh;
     overflow: auto;
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sheet } from '../sheet';
   import Icon from './Icon.svelte';
   import PetAvatar from './PetAvatar.svelte';
   import { allPetsQuery, petsQuery, photosQuery, photoSrc } from '../data';
@@ -108,9 +109,6 @@
     if (mode === 'switch') go(href.home);
   }
 
-  // Tapping outside the panel (on the backdrop) closes it.
-  const onDialogClick = (e: MouseEvent) => e.target === dialog && close();
-
   const buttonLabel = $derived(
     `${t(filtering ? 'picker.filter' : 'picker.choose')}${shown ? `: ${shown.name}` : ''}`,
   );
@@ -155,7 +153,7 @@
   {#each sideTabs[1] as item (item.id)}{@render tab(item)}{/each}
 </nav>
 
-<dialog bind:this={dialog} class="picker" aria-label={t(filtering ? 'picker.filter' : 'picker.choose')} onclick={onDialogClick}>
+<dialog bind:this={dialog} class="picker" aria-label={t(filtering ? 'picker.filter' : 'picker.choose')} use:sheet={{ grab: true }}>
   <div class="pets" style:--cols={Math.min(5, Math.max(1, $pets?.length ?? 1))}>
     {#each $pets ?? [] as p (p.id)}
       <button type="button" aria-pressed={p.id === shownId} onclick={() => choose(p.id)}>
@@ -287,7 +285,7 @@
   .picker {
     width: min(94vw, 440px);
     margin: auto auto calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px);
-    padding: 10px 8px;
+    padding: 0 8px 10px;
     border: 1px solid var(--border);
     border-radius: 20px;
     background: var(--surface);

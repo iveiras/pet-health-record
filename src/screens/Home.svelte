@@ -65,7 +65,7 @@
     <ul class="list upcoming">
       {#each soon as c (c.key)}
         {@const due = dueInfo(c.nextDate, dueTime(c), $clock)}
-        <li>
+        <li class:overdue={due.bucket === 'overdue'} class:today={due.bucket === 'today'}>
           <a class="what" href={href.reminderEdit(c.records[0].id)}>
             <span class="name">{c.name}</span>
             <span class="tags">
@@ -76,6 +76,7 @@
             </span>
           </a>
           <span class="due" class:late={due.bucket === 'overdue'}>{dueLabel(c, due.bucket === 'overdue', due.days)}</span>
+          <a class="skip" href={href.reminderSkip(c.records[0].id)} aria-label={t('rem.skipLabel', { name: c.name })}><Icon name="skip" size={16} /></a>
           <a class="done" href={href.reminderDone(c.records[0].id)} aria-label={`${t('rem.markDone')}: ${c.name}`}><Icon name="check" size={20} /></a>
         </li>
       {/each}
@@ -144,6 +145,7 @@
     margin: 0;
     padding: 0;
     list-style: none;
+    overflow: hidden; /* the tinted rows keep the list's round corners */
   }
   .upcoming li {
     display: flex;
@@ -177,6 +179,30 @@
   }
   .due.late {
     color: var(--danger);
+  }
+  /* Gone by and unresolved: red tint and edge; due today: the accent's. */
+  .upcoming li.overdue {
+    background: var(--error-bg);
+    box-shadow: inset 4px 0 0 var(--danger);
+  }
+  .upcoming li.today {
+    background: var(--today-bg);
+    box-shadow: inset 4px 0 0 var(--accent);
+  }
+  .upcoming li.today .due {
+    color: var(--accent);
+  }
+  /* Skipping: quieter than marking as done (a small bare icon, still a 44 px target). */
+  .skip {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin-right: -6px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
   }
   .done {
     flex: none;

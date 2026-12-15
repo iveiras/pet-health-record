@@ -203,15 +203,16 @@ describe('completing and undoing', () => {
 });
 
 describe('dates', () => {
-  it('sorts into overdue, this week and later', () => {
+  it('sorts into overdue, today, this week and later', () => {
     const now = '2026-12-09T14:30';
     expect(dueInfo('2026-12-01', null, now)).toEqual({ days: -8, bucket: 'overdue' });
-    expect(dueInfo('2026-12-09', null, now).bucket).toBe('week');
+    expect(dueInfo('2026-12-09', null, now).bucket).toBe('today');
+    expect(dueInfo('2026-12-10', null, now).bucket).toBe('week');
     expect(dueInfo('2026-12-16', null, now).bucket).toBe('week');
     expect(dueInfo('2026-12-17', null, now).bucket).toBe('later');
     // With a time, today's is overdue once that time has passed.
     expect(dueInfo('2026-12-09', '14:00', now)).toEqual({ days: 0, bucket: 'overdue' });
-    expect(dueInfo('2026-12-09', '20:00', now).bucket).toBe('week');
+    expect(dueInfo('2026-12-09', '20:00', now).bucket).toBe('today');
   });
 
   it('projects repeating reminders into a month without drifting at month ends', () => {
@@ -252,9 +253,19 @@ describe('skipping a repetition', () => {
     expect(u.reminder.nextDate).toBe('2026-12-01');
   });
 
-  it('is only for repeating series that shift (the others skip by marking a later date)', () => {
-    const once = planReminderSave(def(ONCE), [P1], null, []);
-    expect(() => skipCard(cardsOf(once)[0], [P1])).toThrow();
+  it('ends a reminder that does not repeat, which can be undone', () => {
+    const once = planReminderSave(def(ONCE), [P1, P2], null, []);
+    const s = skipCard(cardsOf(once)[0], [P1], '2026-12-03', 'ya no hace falta');
+    expect(s.nextDate).toBeNull();
+    expect(s.reminders).toHaveLength(1);
+    expect(s.reminders[0]).toMatchObject({ petId: P1, active: false });
+    expect(s.completions[0]).toMatchObject({ skipped: true, scheduledDate: '2026-12-01', date: '2026-12-03', note: 'ya no hace falta' });
+    const rs = once.map((r) => s.reminders.find((u) => u.id === r.id) ?? r);
+    expect(cardsOf(rs).map((c) => c.petIds)).toEqual([[P2]]); // P2 still pending
+    expect(undoCompletion(s.completions[0], s.reminders[0]).reminder).toMatchObject({ active: true, nextDate: '2026-12-01' });
+  });
+
+  it('is not how series that keep their dates are skipped (they mark dates as skipped)', () => {
     const kept = planReminderSave(def({ onLate: 'skip' }), [P1], null, []);
     expect(() => skipCard(cardsOf(kept)[0], [P1])).toThrow();
   });
@@ -499,7 +510,7 @@ describe('doses several times a day', () => {
     const morning = card();
     expect(reminderCards([...night.records, ...morning.records], ORDER).map((c) => c.name)).toEqual(['Antibiótico', 'Noche']);
     expect(dueInfo(morning.nextDate, S0.dueTime(morning), '2026-12-12T09:00').bucket).toBe('overdue');
-    expect(dueInfo(night.nextDate, S0.dueTime(night), '2026-12-12T09:00').bucket).toBe('week');
+    expect(dueInfo(night.nextDate, S0.dueTime(night), '2026-12-12T09:00').bucket).toBe('today');
   });
 
   it('shows on every day of the calendar until the end', () => {

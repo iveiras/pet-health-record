@@ -3,13 +3,13 @@
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
   import { clock } from '../lib/clock';
-  import { completionCountsQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
+  import { completionCountsQuery, completionsQuery, historyQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
   import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { doseText, recurrenceText } from '../lib/reminderText';
   import { href } from '../lib/router.svelte';
-  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, reminderCards, today, type ReminderCard } from '../lib/schema';
+  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, historyTimeline, reminderCards, today, type ReminderCard } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
@@ -17,7 +17,7 @@
   const weights = $derived(weightsQuery(id));
   const photos = photosQuery();
 
-  const sections: { key: MessageKey }[] = [{ key: 'pet.history' }, { key: 'pet.health' }, { key: 'pet.diet' }];
+  const sections: { key: MessageKey }[] = [{ key: 'pet.health' }, { key: 'pet.diet' }];
   // Reminders tile: overdue count, or the next date. Opening it lands on Reminders filtered by this pet.
   const reminders = remindersQuery();
   const pending = $derived(($reminders ?? []).filter((r) => r.petId === id && r.active).sort((a, b) => a.nextDate.localeCompare(b.nextDate)));
@@ -49,6 +49,17 @@
         : t('pet.remindersNone'),
   );
   const none = $derived(t('common.none'));
+  // History tile: how many things it holds, and how many are in course.
+  const entries = historyQuery();
+  const completions = completionsQuery();
+  const hist = $derived($entries && $reminders && $completions ? historyTimeline($entries, $reminders, $completions, id) : null);
+  const historySub = $derived.by(() => {
+    if (!hist) return '';
+    const n = hist.timeline.length;
+    const count = n === 0 ? t('pet.historyNone') : n === 1 ? t('pet.historyCount1') : t('pet.historyCount', { n });
+    const ongoing = hist.current.filter((i) => i.ongoing).length;
+    return ongoing ? `${count} · ${t('pet.historyOngoing', { n: ongoing })}` : count;
+  });
 
   const latest = $derived($weights?.length ? $weights[$weights.length - 1] : null);
   const previous = $derived($weights && $weights.length > 1 ? $weights[$weights.length - 2] : null);
@@ -154,6 +165,10 @@
 
     <h2 class="section">{t('pet.modules')}</h2>
     <div class="tiles">
+      <a class="tile link" href={href.history(id)}>
+        <span class="tile-title">{t('pet.history')}</span>
+        <span class="tile-sub">{historySub}</span>
+      </a>
       <a class="tile link" href={href.reminders}>
         <span class="tile-title">{t('pet.reminders')}</span>
         <span class="tile-sub" class:late={overdue > 0}>{remindersSub}</span>

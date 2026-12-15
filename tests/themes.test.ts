@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, type AppTokens } from '../src/lib/themes';
+import { APP, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, type AppTokens } from '../src/lib/themes';
 import { PREDEFINED_PETS } from '../src/lib/schema';
 
 /** WCAG 2.x contrast ratio between two #RRGGBB colours. */
@@ -23,13 +23,17 @@ const PAIRS: [keyof AppTokens, keyof AppTokens, number][] = [
   ['danger', 'surface', TEXT], ['danger', 'errorBg', TEXT], ['ink', 'errorBg', TEXT],
   ['warning', 'surface', TEXT], ['warning', 'warningBg', TEXT], ['ink', 'warningBg', TEXT],
   ['ink', 'bannerBg', TEXT], ['bannerLink', 'bannerBg', TEXT], ['toastInk', 'toastBg', TEXT],
+  ['muted', 'errorBg', TEXT], // overdue reminders
 ];
+/** Text on what is due today (a tint of the accent over the surface). */
+const TODAY: (keyof AppTokens)[] = ['ink', 'muted', 'accent'];
 
 describe('colour contrast (WCAG AA)', () => {
   for (const mode of MODES) {
     const app = APP[mode];
     it(`app palette, ${mode}`, () => {
       for (const [fg, bg, min] of PAIRS) expect(contrast(app[fg], app[bg]), `${mode}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
+      for (const fg of TODAY) expect(contrast(app[fg], todayBg(app.accent, app.surface)), `${mode}: ${fg} on today`).toBeGreaterThanOrEqual(TEXT);
     });
     for (const [name, themes] of Object.entries(PET_THEMES)) {
       it(`pet theme ${name}, ${mode}`, () => {
@@ -37,6 +41,7 @@ describe('colour contrast (WCAG AA)', () => {
         const t = { ...app, ...themes[mode] };
         for (const [fg, bg, min] of PAIRS) expect(contrast(t[fg], t[bg]), `${name} ${mode}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
         expect(contrast(t.accent, t.soft), `${name} ${mode}: silhouette on avatar`).toBeGreaterThanOrEqual(GRAPHIC);
+        for (const fg of TODAY) expect(contrast(t[fg], todayBg(t.accent, t.surface)), `${name} ${mode}: ${fg} on today`).toBeGreaterThanOrEqual(TEXT);
       });
     }
   }
@@ -56,5 +61,6 @@ describe('theme definitions', () => {
     const css = themeCss();
     expect(css).toContain('--on-accent:light-dark(#FFFFFF, #0E1F1B)');
     expect(css).toContain("[data-pet-theme='dog2']{--bg:light-dark(#FCEFD0, #29220F)");
+    expect(css).toMatch(/:root\{[^}]*--today-bg:light-dark\(#[0-9A-F]{6}, #[0-9A-F]{6}\)/);
   });
 });
