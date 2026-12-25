@@ -37,6 +37,24 @@ describe('bottom bar', () => {
     expect(sameSection(r(href.pet(ID)), OTHER)).toBe(href.pet(OTHER));
     expect(sameSection(r(href.history(ID)), OTHER)).toBe(href.history(OTHER));
     expect(sameSection(r(href.summary(ID)), OTHER)).toBe(href.summary(OTHER));
+    expect(sameSection(r(href.diet(ID)), OTHER)).toBe(href.diet(OTHER));
+    expect(sameSection(r(href.dietCalendar(ID)), OTHER)).toBe(href.dietCalendar(OTHER));
+  });
+});
+
+describe('diet routes', () => {
+  it('parses the diet screens and keeps them under the pet', () => {
+    expect(parse(href.diet(ID))).toEqual({ name: 'diet', id: ID, view: 'diet' });
+    expect(parse(href.dietCalendar(ID))).toEqual({ name: 'diet', id: ID, view: 'calendar' });
+    expect(parse(href.variantNew(ID))).toEqual({ name: 'variantForm', id: ID, variantId: null, from: null });
+    expect(parse(href.variantNew(ID, 'v1'))).toEqual({ name: 'variantForm', id: ID, variantId: null, from: 'v1' });
+    expect(parse(href.variantEdit(ID, 'v1'))).toEqual({ name: 'variantForm', id: ID, variantId: 'v1', from: null });
+    expect(parse(href.supplementNew(ID))).toEqual({ name: 'supplementForm', id: ID, supplementId: null });
+    expect(parse(href.supplementEdit(ID, 's1'))).toEqual({ name: 'supplementForm', id: ID, supplementId: 's1' });
+    for (const h of [href.diet(ID), href.dietCalendar(ID), href.variantNew(ID), href.supplementEdit(ID, 's1')]) expect(tabOf(r(h))).toBe('pet');
+    expect(pickerModeOf(r(href.diet(ID)))).toBe('switch');
+    expect(pickerModeOf(r(href.dietCalendar(ID)))).toBe('switch');
+    for (const h of [href.variantNew(ID), href.variantEdit(ID, 'v1'), href.supplementNew(ID)]) expect(pickerModeOf(r(h))).toBe('disabled');
   });
 });
 

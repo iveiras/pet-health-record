@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { APP, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, type AppTokens } from '../src/lib/themes';
+import { APP, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, VARIANT_COLOURS, type AppTokens } from '../src/lib/themes';
+import { VARIANT_COLOURS as SLOTS } from '../src/lib/schema';
 import { PREDEFINED_PETS } from '../src/lib/schema';
 
 /** WCAG 2.x contrast ratio between two #RRGGBB colours. */
@@ -47,6 +48,19 @@ describe('colour contrast (WCAG AA)', () => {
   }
 });
 
+describe('diet variant colours', () => {
+  it('have a slot for each colour the calendar assigns, in both modes', () => {
+    for (const mode of MODES) expect(VARIANT_COLOURS[mode]).toHaveLength(SLOTS);
+  });
+  for (const mode of MODES)
+    it(`keep their label readable and stand out from the card, ${mode}`, () => {
+      for (const [i, c] of VARIANT_COLOURS[mode].entries()) {
+        expect(contrast(c.ink, c.bg), `${mode} ${i}: label`).toBeGreaterThanOrEqual(TEXT);
+        expect(contrast(c.bg, APP[mode].surface), `${mode} ${i}: against the card`).toBeGreaterThanOrEqual(1.2);
+      }
+    });
+});
+
 describe('theme definitions', () => {
   it('cover every predefined pet and every offered palette', () => {
     for (const p of PREDEFINED_PETS) expect(PET_THEMES).toHaveProperty(p.theme);
@@ -62,5 +76,7 @@ describe('theme definitions', () => {
     expect(css).toContain('--on-accent:light-dark(#FFFFFF, #0E1F1B)');
     expect(css).toContain("[data-pet-theme='dog2']{--bg:light-dark(#FCEFD0, #29220F)");
     expect(css).toMatch(/:root\{[^}]*--today-bg:light-dark\(#[0-9A-F]{6}, #[0-9A-F]{6}\)/);
+    expect(css).toContain('--variant-0-bg:light-dark(#CFE0FA, #25406A)');
+    expect(css).toContain('--variant-7-ink:');
   });
 });
