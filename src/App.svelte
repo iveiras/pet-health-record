@@ -6,6 +6,7 @@
   import { currentRoute, petOf, pickerModeOf, startRouter } from './lib/router.svelte';
   import { contextPet, followRoute } from './lib/petContext.svelte';
   import { updateBarColor } from './lib/appearance.svelte';
+  import Diet from './screens/Diet.svelte';
   import History from './screens/History.svelte';
   import HistoryForm from './screens/HistoryForm.svelte';
   import Home from './screens/Home.svelte';
@@ -19,6 +20,8 @@
   import Reminders from './screens/Reminders.svelte';
   import Settings from './screens/Settings.svelte';
   import Summary from './screens/Summary.svelte';
+  import SupplementForm from './screens/SupplementForm.svelte';
+  import VariantForm from './screens/VariantForm.svelte';
   import WeightForm from './screens/WeightForm.svelte';
   import WeightsAll from './screens/WeightsAll.svelte';
 
@@ -67,6 +70,18 @@
   {:else if route.name === 'summary'}
     {#key route.id}
       <Summary id={route.id} />
+    {/key}
+  {:else if route.name === 'diet'}
+    {#key route.id}
+      <Diet id={route.id} view={route.view} />
+    {/key}
+  {:else if route.name === 'variantForm'}
+    {#key `${route.id}/${route.variantId}/${route.from}`}
+      <VariantForm id={route.id} variantId={route.variantId} from={route.from} />
+    {/key}
+  {:else if route.name === 'supplementForm'}
+    {#key `${route.id}/${route.supplementId}`}
+      <SupplementForm id={route.id} supplementId={route.supplementId} />
     {/key}
   {:else if route.name === 'weights'}
     <WeightsAll from={route.from} />

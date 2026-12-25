@@ -14,6 +14,10 @@ export type Route =
   | { name: 'history'; id: string }
   | { name: 'historyForm'; id: string; entryId: string | null }
   | { name: 'summary'; id: string }
+  | { name: 'diet'; id: string; view: 'diet' | 'calendar' }
+  /** `from`: a new variant that starts as a copy of that one (e.g. another flavour). */
+  | { name: 'variantForm'; id: string; variantId: string | null; from: string | null }
+  | { name: 'supplementForm'; id: string; supplementId: string | null }
   | { name: 'reminders'; view: 'list' | 'calendar' }
   /** `type`: opened to create a reminder of that type (e.g. a treatment, from the history). */
   | { name: 'reminderNew'; type: 'treatment' | null }
@@ -38,6 +42,18 @@ export function parse(hash: string): Route {
         return { name: 'history', id };
       }
       if (parts[2] === 'summary') return { name: 'summary', id };
+      if (parts[2] === 'diet') {
+        if (parts[3] === 'calendar') return { name: 'diet', id, view: 'calendar' };
+        if (parts[3] === 'variant') {
+          if (parts[4] === 'new') return { name: 'variantForm', id, variantId: null, from: new URLSearchParams(query).get('from') };
+          if (parts[4]) return { name: 'variantForm', id, variantId: decodeURIComponent(parts[4]), from: null };
+        }
+        if (parts[3] === 'supplement') {
+          if (parts[4] === 'new') return { name: 'supplementForm', id, supplementId: null };
+          if (parts[4]) return { name: 'supplementForm', id, supplementId: decodeURIComponent(parts[4]) };
+        }
+        return { name: 'diet', id, view: 'diet' };
+      }
       if (parts[2] === 'weight') {
         if (parts[3] === 'new') return { name: 'weightForm', id, weightId: null };
         if (parts[3]) return { name: 'weightForm', id, weightId: decodeURIComponent(parts[3]) };
@@ -85,6 +101,12 @@ export const href = {
   historyNew: (id: string) => `#/pet/${encodeURIComponent(id)}/history/new`,
   historyEdit: (id: string, entryId: string) => `#/pet/${encodeURIComponent(id)}/history/${encodeURIComponent(entryId)}`,
   summary: (id: string) => `#/pet/${encodeURIComponent(id)}/summary`,
+  diet: (id: string) => `#/pet/${encodeURIComponent(id)}/diet`,
+  dietCalendar: (id: string) => `#/pet/${encodeURIComponent(id)}/diet/calendar`,
+  variantNew: (id: string, from?: string) => `#/pet/${encodeURIComponent(id)}/diet/variant/new${from ? `?from=${encodeURIComponent(from)}` : ''}`,
+  variantEdit: (id: string, variantId: string) => `#/pet/${encodeURIComponent(id)}/diet/variant/${encodeURIComponent(variantId)}`,
+  supplementNew: (id: string) => `#/pet/${encodeURIComponent(id)}/diet/supplement/new`,
+  supplementEdit: (id: string, supplementId: string) => `#/pet/${encodeURIComponent(id)}/diet/supplement/${encodeURIComponent(supplementId)}`,
   reminders: '#/reminders',
   remindersCalendar: '#/reminders/calendar',
   reminderNew: '#/reminders/new',
@@ -112,6 +134,9 @@ export function tabOf(r: Route): Tab {
     case 'history':
     case 'historyForm':
     case 'summary':
+    case 'diet':
+    case 'variantForm':
+    case 'supplementForm':
       return 'pet';
     case 'reminders':
     case 'sittings':
@@ -145,6 +170,7 @@ export function pickerModeOf(r: Route): PickerMode {
     case 'petWeight':
     case 'history':
     case 'summary':
+    case 'diet':
       return 'switch';
     case 'reminders':
     case 'sittings':
@@ -159,7 +185,17 @@ export function pickerModeOf(r: Route): PickerMode {
 
 /** The same section of another pet (used when switching pets from the centre button). */
 export const sameSection = (r: Route, id: string) =>
-  r.name === 'petWeight' ? href.petWeight(id) : r.name === 'history' ? href.history(id) : r.name === 'summary' ? href.summary(id) : href.pet(id);
+  r.name === 'petWeight'
+    ? href.petWeight(id)
+    : r.name === 'history'
+      ? href.history(id)
+      : r.name === 'summary'
+        ? href.summary(id)
+        : r.name === 'diet'
+          ? r.view === 'calendar'
+            ? href.dietCalendar(id)
+            : href.diet(id)
+          : href.pet(id);
 
 /** The pet a route belongs to (for its colour theme), if any. */
 export const petOf = (r: Route) => ('id' in r ? r.id : undefined);

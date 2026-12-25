@@ -8,6 +8,11 @@ const SAMPLE_1 = readFileSync(new URL('../samples/schema-1.json', import.meta.ur
 const SAMPLE_2 = readFileSync(new URL('../samples/schema-2.json', import.meta.url), 'utf8');
 /** A real export made with schema 3 (doses every N hours, the Treatment type, every kind of schedule). */
 const SAMPLE_3 = readFileSync(new URL('../samples/schema-3.json', import.meta.url), 'utf8');
+/**
+ * A schema-4 export: the schema-3 sample as schema 4 left it, plus diet records in schema-4 shapes
+ * (grams per meal, segments of N meals, dose × times per day), which no screen could create yet.
+ */
+const SAMPLE_4 = readFileSync(new URL('../samples/schema-4.json', import.meta.url), 'utf8');
 
 // Stores of the database at version 1, as released.
 const V1_STORES = {
@@ -171,7 +176,7 @@ describe('schema 3 → 4', async () => {
   it('turns each schedule into a repetition that behaves the same: intervals shift, fixed dates and doses keep their dates', async () => {
     const before = JSON.parse(SAMPLE_3).tables;
     const file = await imported();
-    expect(file.schemaVersion).toBe(4);
+    expect(file.schemaVersion).toBe(S.SCHEMA_VERSION);
     const { tables } = file;
     const rows = tables.reminders
       .map((x) => [x.name, x.nextDate, x.recurrence, x.onLate, x.endDate, x.endCount] as const)
@@ -244,5 +249,73 @@ describe('schema 3 → 4', async () => {
     expect(sortById(reminders)).toEqual(sortById(file.tables.reminders));
     expect(sortById(await S.db.completions.toArray())).toEqual(sortById(file.tables.completions));
     expect(sortById(await S.db.reminderTypes.toArray())).toEqual(sortById(file.tables.reminderTypes));
+  });
+});
+
+describe('schema 4 → 5', async () => {
+  const S = await import('../src/lib/schema');
+  const sortById = <T extends { id: string }>(l: T[]) => [...l].sort((x, y) => x.id.localeCompare(y.id));
+  const imported = async () => {
+    const r = await S.readFile(SAMPLE_4);
+    if (!r.ok) throw new Error('not imported: ' + r.errors.join('; '));
+    return r.file;
+  };
+
+  it('turns grams per meal into grams per day, N meals into an end meal, and doses into takes', async () => {
+    const before = JSON.parse(SAMPLE_4).tables;
+    const { tables } = await imported();
+    expect(tables.dietVariants.map((v) => [v.name, v.gramsPerDay])).toEqual([
+      ['Pienso X + húmedo Y', 300],
+      ['Pienso Z', 300],
+      ['Húmeda', 80],
+    ]);
+    expect(tables.dietSegments.map((s) => [s.fromDate, s.fromMeal, s.toDate, s.toMeal, s.change])).toEqual([
+      ['2026-12-01', 1, null, null, null],
+      ['2026-12-03', 1, '2026-12-04', 6, null], // 4 meals: to the end of the 4th
+      ['2026-12-07', 2, '2026-12-08', 6, 'split_in_3'], // 3 meals from the 7th's second
+      ['2026-12-10', 2, null, null, null],
+    ]);
+    const takes = Object.fromEntries(tables.supplementDosages.map((d) => [d.id.slice(-1), d.takes]));
+    expect(takes).toEqual({
+      '1': [{ dose: 1, meal: 'all', days: { unit: 'days', every: 1 } }], // 1 × 2 a day with 2 meals a day
+      '2': [{ dose: 1, meal: 'any', days: { unit: 'days', every: 1 } }],
+      '3': [{ dose: 1, meal: 'any', days: { unit: 'days', every: 2 } }], // half a time a day
+      '4': [{ dose: 1.5, meal: 'any', days: { unit: 'days', every: 1 } }], // 0.5 × 3 a day
+    });
+    // The same food and supplement cost as before: what changed is how it is stored.
+    const day = (d: string) => S.resolveMeals(tables.dietSegments, 2, d, d).map((m) => m.variantId?.slice(-1) ?? '-').join('');
+    expect(['2026-12-02', '2026-12-04', '2026-12-05', '2026-12-07', '2026-12-08', '2026-12-09'].map(day)).toEqual(['11', '22', '11', '11', '11', '11']);
+    for (const k of ['dietVariants', 'dietSegments', 'supplementDosages'] as const)
+      for (const r of tables[k]) expect(r.updatedAt).toBe(before[k].find((x: { id: string }) => x.id === r.id).updatedAt);
+    expect(S.checkConsistency(tables).filter((p) => p.level === 'error')).toEqual([]);
+  });
+
+  it('gives both phones exactly the same records, so syncing them changes nothing', async () => {
+    const [a, b] = [await imported(), await imported()];
+    expect(S.canonical(a.tables)).toBe(S.canonical(b.tables));
+    const plan = S.planMerge(a.tables, b.tables, null);
+    expect(plan.conflicts).toEqual([]);
+    expect([plan.added, plan.updated]).toEqual([0, 0]);
+  });
+
+  it('upgrades the phone\'s own database from version 4', async () => {
+    S.db.close();
+    await Dexie.delete('pet-health-record');
+    const sample = JSON.parse(SAMPLE_4);
+    const old = new Dexie('pet-health-record');
+    old.version(1).stores(V1_STORES);
+    old.version(2).stores({ reminderTypes: 'id, updatedAt' });
+    old.version(3).stores({});
+    old.version(4).stores({});
+    await old.open();
+    for (const [name, rows] of Object.entries(sample.tables as Record<string, unknown[]>)) if (rows.length) await old.table(name).bulkAdd(rows);
+    old.close();
+
+    await S.db.open();
+    const file = await imported();
+    expect(sortById(await S.db.dietVariants.toArray())).toEqual(sortById(file.tables.dietVariants));
+    expect(sortById(await S.db.dietSegments.toArray())).toEqual(sortById(file.tables.dietSegments));
+    expect(sortById(await S.db.supplementDosages.toArray())).toEqual(sortById(file.tables.supplementDosages));
+    for (const d of await S.db.supplementDosages.toArray()) expect(S.SupplementDosage.safeParse(d).success).toBe(true);
   });
 });

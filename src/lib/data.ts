@@ -16,7 +16,16 @@ import {
   skipCard,
   planReminderSave,
   undoCompletion,
+  addDays,
+  canonical,
   cascadeDeletes,
+  changeDosage,
+  DietSegment as DietSegmentSchema,
+  DietVariant as DietVariantSchema,
+  Supplement as SupplementSchema,
+  SupplementDosage as DosageSchema,
+  VariantFood as VariantFoodSchema,
+  sameTakes,
   db,
   deviceId,
   newRecord,
@@ -31,11 +40,17 @@ import {
   touch,
   WeightEntry as WeightSchema,
   type Completion,
+  type DietSegment,
+  type DietVariant,
   type Pet,
   type Photo,
   type Reminder,
   type ReminderCard,
   type ReminderDef,
+  type Supplement,
+  type SupplementDosage,
+  type SupplementTake,
+  type VariantFood,
   type TableName,
   type UserReminderType,
   type WeightEntry,
@@ -434,4 +449,176 @@ export async function saveHistoryEntry(input: HistoryInput, id?: string): Promis
 export async function deleteHistoryEntry(id: string) {
   const cur = await db.history.get(id);
   if (cur && !cur.deletedAt) await db.history.put(touch({ ...cur, deletedAt: now() }));
+}
+
+/* ───────── Diet ───────── */
+
+/** Every live diet record, of every pet (variants, foods, calendar segments, supplements, dosages). */
+export const dietQuery = shared(async () => ({
+  variants: (await db.dietVariants.toArray()).filter((r) => !r.deletedAt),
+  foods: (await db.variantFoods.toArray()).filter((r) => !r.deletedAt),
+  segments: (await db.dietSegments.toArray()).filter((r) => !r.deletedAt),
+  supplements: (await db.supplements.toArray()).filter((r) => !r.deletedAt),
+  dosages: (await db.supplementDosages.toArray()).filter((r) => !r.deletedAt),
+}));
+export type DietData = { variants: DietVariant[]; foods: VariantFood[]; segments: DietSegment[]; supplements: Supplement[]; dosages: SupplementDosage[] };
+
+/** How many meals a day the pet has now (what was recorded before does not move). */
+export async function setMealsPerDay(petId: string, n: number) {
+  const cur = await db.pets.get(petId);
+  if (cur && !cur.deletedAt && cur.mealsPerDay !== n) await db.pets.put(PetSchema.parse(touch({ ...cur, mealsPerDay: n })));
+}
+
+export type FoodInput = { id: string | null; product: string; percent: number; packageSizeG: number | null; packagePrice: number | null };
+export type VariantInput = { name: string; gramsPerDay: number; active: boolean; foods: FoodInput[] };
+
+/**
+ * Creates a variant (id null) or saves its edits: its foods are updated, added or deleted to match.
+ * `alsoGramsFor`: other variants of the pet that take the same grams per day. Returns the variant's id.
+ */
+export async function saveVariant(petId: string, input: VariantInput, id: string | null, alsoGramsFor: string[] = []): Promise<string> {
+  input = plain(input);
+  return db.transaction('rw', db.dietVariants, db.variantFoods, async () => {
+    const at = now();
+    const fields = { name: input.name.trim(), gramsPerDay: input.gramsPerDay, active: input.active };
+    let variant: DietVariant;
+    if (id) {
+      const cur = await db.dietVariants.get(id);
+      if (!cur || cur.deletedAt) throw new Error('variant not found');
+      variant = DietVariantSchema.parse({ ...cur, ...fields, updatedAt: at });
+    } else variant = DietVariantSchema.parse({ ...newRecord(), createdAt: at, updatedAt: at, petId, ...fields });
+    await db.dietVariants.put(variant);
+    const existing = id ? (await db.variantFoods.where('variantId').equals(id).toArray()).filter((f) => !f.deletedAt) : [];
+    const kept = new Set(input.foods.map((f) => f.id).filter(Boolean));
+    for (const f of existing) if (!kept.has(f.id)) await db.variantFoods.put({ ...f, deletedAt: at, updatedAt: at });
+    for (const f of input.foods) {
+      const data = { product: f.product.trim(), percent: f.percent, packageSizeG: f.packageSizeG, packagePrice: f.packagePrice };
+      const cur = f.id ? existing.find((x) => x.id === f.id) : undefined;
+      if (cur) {
+        const next = { ...cur, ...data };
+        if (canonical(next) !== canonical(cur)) await db.variantFoods.put(VariantFoodSchema.parse({ ...next, updatedAt: at }));
+      } else await db.variantFoods.add(VariantFoodSchema.parse({ ...newRecord(), createdAt: at, updatedAt: at, variantId: variant.id, ...data }));
+    }
+    for (const other of await db.dietVariants.bulkGet(alsoGramsFor))
+      if (other && !other.deletedAt && other.petId === petId && other.id !== variant.id && other.gramsPerDay !== input.gramsPerDay)
+        await db.dietVariants.put({ ...other, gramsPerDay: input.gramsPerDay, updatedAt: at });
+    return variant.id;
+  });
+}
+
+/** Deletes a variant that was never recorded in the calendar (false otherwise: deactivate it instead). */
+export async function deleteVariant(id: string): Promise<boolean> {
+  return db.transaction('rw', db.dietVariants, db.variantFoods, db.dietSegments, async () => {
+    if ((await db.dietSegments.toArray()).some((s) => !s.deletedAt && s.variantId === id)) return false;
+    const at = now();
+    const cur = await db.dietVariants.get(id);
+    if (cur && !cur.deletedAt) await db.dietVariants.put({ ...cur, deletedAt: at, updatedAt: at });
+    const foods = (await db.variantFoods.where('variantId').equals(id).toArray()).filter((f) => !f.deletedAt);
+    await db.variantFoods.bulkPut(foods.map((f) => ({ ...f, deletedAt: at, updatedAt: at })));
+    return true;
+  });
+}
+
+export type DietChangeInput = Pick<DietSegment, 'fromDate' | 'fromMeal' | 'toDate' | 'toMeal' | 'variantId' | 'change' | 'note'>;
+
+/** Records what the pet eats from a meal on; a change that starts at the same meal replaces the one there. */
+export async function addDietChange(petId: string, input: DietChangeInput) {
+  input = plain(input);
+  await db.transaction('rw', db.dietSegments, async () => {
+    const at = now();
+    const same = (await db.dietSegments.where('[petId+fromDate]').equals([petId, input.fromDate]).toArray()).filter(
+      (s) => !s.deletedAt && s.fromMeal === input.fromMeal,
+    );
+    await db.dietSegments.bulkPut(same.map((s) => ({ ...s, deletedAt: at, updatedAt: at })));
+    await db.dietSegments.add(DietSegmentSchema.parse({ ...newRecord(), createdAt: at, updatedAt: at, petId, ...input, note: input.note.trim() }));
+  });
+}
+
+export async function deleteDietChange(id: string) {
+  const cur = await db.dietSegments.get(id);
+  if (cur && !cur.deletedAt) await db.dietSegments.put(touch({ ...cur, deletedAt: now() }));
+}
+
+export type SupplementInput = Pick<Supplement, 'product' | 'unit' | 'unitsPerPackage' | 'packagePrice'>;
+
+const openDosage = async (supplementId: string) =>
+  (await db.supplementDosages.where('supplementId').equals(supplementId).toArray())
+    .filter((d) => !d.deletedAt)
+    .sort((a, b) => b.fromDate.localeCompare(a.fromDate))[0] ?? null;
+
+/**
+ * Creates a supplement with its dosage from `fromDate` (id null), or saves its edits: when the takes
+ * change, the current dosage closes the day before `fromDate` and a new one starts (see changeDosage).
+ */
+export async function saveSupplement(petId: string, input: SupplementInput, takes: SupplementTake[], fromDate: string, note: string, id: string | null): Promise<string> {
+  [input, takes] = plain([input, takes]);
+  return db.transaction('rw', db.supplements, db.supplementDosages, async () => {
+    const at = now();
+    const fields = { product: input.product.trim(), unit: input.unit.trim(), unitsPerPackage: input.unitsPerPackage, packagePrice: input.packagePrice };
+    if (!id) {
+      const s = SupplementSchema.parse({ ...newRecord(), createdAt: at, updatedAt: at, petId, ...fields, active: true });
+      await db.supplements.add(s);
+      await db.supplementDosages.add(DosageSchema.parse({ ...newRecord(), createdAt: at, updatedAt: at, supplementId: s.id, fromDate, toDate: null, takes, note: note.trim() }));
+      return s.id;
+    }
+    const cur = await db.supplements.get(id);
+    if (!cur || cur.deletedAt) throw new Error('supplement not found');
+    const next = { ...cur, ...fields };
+    if (canonical(next) !== canonical(cur)) await db.supplements.put(SupplementSchema.parse({ ...next, updatedAt: at }));
+    const current = await openDosage(id);
+    if (cur.active && (!current || current.toDate !== null || !sameTakes(current.takes, takes) || current.note !== note.trim())) {
+      const { closed, created } = changeDosage(current && current.toDate === null ? current : null, { supplementId: id, fromDate, takes, note: note.trim() }, at);
+      if (closed) await db.supplementDosages.put(DosageSchema.parse(closed));
+      await db.supplementDosages.put(DosageSchema.parse(created));
+    }
+    return id;
+  });
+}
+
+/** Deactivating closes the current dosage today; reactivating opens a new one today with the last takes. */
+export async function setSupplementActive(id: string, active: boolean) {
+  await db.transaction('rw', db.supplements, db.supplementDosages, async () => {
+    const cur = await db.supplements.get(id);
+    if (!cur || cur.deletedAt || cur.active === active) return;
+    const at = now();
+    const day = today();
+    await db.supplements.put({ ...cur, active, updatedAt: at });
+    const last = await openDosage(id);
+    if (!active && last && last.toDate === null) {
+      // One that had not started yet is simply dropped.
+      if (last.fromDate > day) await db.supplementDosages.put({ ...last, deletedAt: at, updatedAt: at });
+      else await db.supplementDosages.put({ ...last, toDate: day, updatedAt: at });
+    }
+    if (active && last) {
+      const from = last.toDate !== null && last.toDate >= day ? addDays(last.toDate, 1) : day;
+      await db.supplementDosages.add(DosageSchema.parse({ ...newRecord(), createdAt: at, updatedAt: at, supplementId: id, fromDate: from, toDate: null, takes: last.takes, note: last.note }));
+    }
+  });
+}
+
+/** Deletes a supplement and its dosages. */
+export async function deleteSupplement(id: string) {
+  await db.transaction('rw', db.supplements, db.supplementDosages, async () => {
+    const at = now();
+    const cur = await db.supplements.get(id);
+    if (cur && !cur.deletedAt) await db.supplements.put({ ...cur, deletedAt: at, updatedAt: at });
+    const ds = (await db.supplementDosages.where('supplementId').equals(id).toArray()).filter((d) => !d.deletedAt);
+    await db.supplementDosages.bulkPut(ds.map((d) => ({ ...d, deletedAt: at, updatedAt: at })));
+  });
+}
+
+/** A variant of a pet with its live foods (largest share first), or null. */
+export async function getVariant(id: string, petId: string) {
+  const v = await db.dietVariants.get(id);
+  if (!v || v.deletedAt || v.petId !== petId) return null;
+  const foods = (await db.variantFoods.where('variantId').equals(id).toArray()).filter((f) => !f.deletedAt).sort((a, b) => b.percent - a.percent || a.createdAt.localeCompare(b.createdAt));
+  return { variant: v, foods };
+}
+
+/** A supplement of a pet with its live dosages (latest first), or null. */
+export async function getSupplement(id: string, petId: string) {
+  const s = await db.supplements.get(id);
+  if (!s || s.deletedAt || s.petId !== petId) return null;
+  const dosages = (await db.supplementDosages.where('supplementId').equals(id).toArray()).filter((d) => !d.deletedAt).sort((a, b) => b.fromDate.localeCompare(a.fromDate));
+  return { supplement: s, dosages };
 }

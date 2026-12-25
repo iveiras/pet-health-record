@@ -88,6 +88,34 @@ export const APP: Record<Mode, AppTokens> = {
   },
 };
 
+/**
+ * Diet variants in the calendar: a background and its text per slot (a pet's variants take them in
+ * creation order). Each cell also shows the variant's short label, so colour is never the only cue.
+ */
+export type VariantColour = { bg: string; ink: string };
+export const VARIANT_COLOURS: Record<Mode, VariantColour[]> = {
+  light: [
+    { bg: '#CFE0FA', ink: '#173A6B' }, // blue
+    { bg: '#FAD9BF', ink: '#6B3510' }, // orange
+    { bg: '#CDEBD3', ink: '#1B4D2A' }, // green
+    { bg: '#E2D4F5', ink: '#432A6E' }, // purple
+    { bg: '#F3E39C', ink: '#574400' }, // yellow
+    { bg: '#F7D0DF', ink: '#6E1F42' }, // pink
+    { bg: '#C4E8E6', ink: '#164E4B' }, // teal
+    { bg: '#E3DACD', ink: '#4A3B28' }, // sand
+  ],
+  dark: [
+    { bg: '#25406A', ink: '#DCE8FF' },
+    { bg: '#663A17', ink: '#FFE3CF' },
+    { bg: '#245433', ink: '#D6F3DD' },
+    { bg: '#48336E', ink: '#ECE0FF' },
+    { bg: '#574A10', ink: '#FAF0C0' },
+    { bg: '#66274A', ink: '#FFDCEA' },
+    { bg: '#1C504D', ink: '#D0F4F1' },
+    { bg: '#504332', ink: '#F1E8DB' },
+  ],
+};
+
 /** Per-pet palette (chosen per pet, not tied to species): page background, avatar background and accent. */
 export type PetPalette = { bg: string; soft: string; accent: string };
 
@@ -135,7 +163,8 @@ export function themeCss(supportsLightDark = true): string {
   const today = (accent: Record<Mode, string>) => `--today-bg:${v(todayBg(accent.light, APP.light.surface), todayBg(accent.dark, APP.dark.surface))};`;
   const app =
     (Object.keys(APP.light) as (keyof AppTokens)[]).map((k) => `--${kebab(k)}:${v(APP.light[k], APP.dark[k])};`).join('') +
-    today({ light: APP.light.accent, dark: APP.dark.accent });
+    today({ light: APP.light.accent, dark: APP.dark.accent }) +
+    VARIANT_COLOURS.light.map((c, i) => `--variant-${i}-bg:${v(c.bg, VARIANT_COLOURS.dark[i].bg)};--variant-${i}-ink:${v(c.ink, VARIANT_COLOURS.dark[i].ink)};`).join('');
   const pets = Object.entries(PET_THEMES)
     .map(
       ([name, p]) =>

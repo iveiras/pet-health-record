@@ -54,3 +54,28 @@ export function formatAge(age: { years: number; months: number }, t: Translate) 
   if (age.years < 2 && age.months > 0) return t('age.and', { a: y, b: m });
   return y;
 }
+
+/** Amounts in cents → "12,34 €" / "€12.34". */
+export const formatEuros = (cents: number, locale: string) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' }).format(cents / 100);
+
+/** Doses and grams: up to 2 decimals ("1,5" / "1.5"). */
+export const formatNumber = (n: number, locale: string) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(n);
+
+/** A positive number typed with a comma or a dot ("1,5"); null when empty or not valid. */
+export function parseDecimal(input: string): number | null {
+  const s = input.trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(s) && !/^\.\d+$/.test(s)) return null;
+  const n = Number(s);
+  return n > 0 && Number.isFinite(n) ? n : null;
+}
+
+/** A price typed in euros ("12,5") → cents; null when empty or not valid (0 is a valid price). */
+export function parseEuros(input: string): number | null {
+  const s = input.trim().replace('€', '').trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  return Math.round(Number(s) * 100);
+}
+
+/** Cents → what a price field shows ("12,50"). */
+export const eurosInput = (cents: number | null, locale: string) =>
+  cents === null ? '' : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }).format(cents / 100);

@@ -3,13 +3,13 @@
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
   import { clock } from '../lib/clock';
-  import { completionCountsQuery, completionsQuery, historyQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
-  import { formatAge, formatDate, formatDelta, formatKg } from '../lib/format';
+  import { completionCountsQuery, completionsQuery, dietQuery, historyQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
+  import { formatAge, formatDate, formatDelta, formatKg, formatNumber } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
   import { doseText, recurrenceText } from '../lib/reminderText';
   import { href } from '../lib/router.svelte';
-  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, historyTimeline, reminderCards, today, type ReminderCard } from '../lib/schema';
+  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, gramsOn, historyTimeline, petVariants, reminderCards, resolveMeals, today, type ReminderCard } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
@@ -17,7 +17,19 @@
   const weights = $derived(weightsQuery(id));
   const photos = photosQuery();
 
-  const sections: { key: MessageKey }[] = [{ key: 'pet.health' }, { key: 'pet.diet' }];
+  const sections: { key: MessageKey }[] = [{ key: 'pet.health' }];
+  // Diet tile: what it eats today (and how much), or what is missing.
+  const diet = dietQuery();
+  const dietSub = $derived.by(() => {
+    if (!$diet || !$pet) return '';
+    const variants = petVariants($diet.variants, id);
+    if (!variants.length) return t('pet.dietNone');
+    const meals = resolveMeals($diet.segments.filter((s) => s.petId === id), $pet.mealsPerDay, today(), today());
+    const names = [...new Set(meals.map((m) => (m.variantId ? variants.find((v) => v.id === m.variantId)?.name : null)).filter(Boolean))];
+    if (!names.length) return t('pet.dietNotRecorded');
+    const g = Math.round(gramsOn(meals, variants, $pet.mealsPerDay));
+    return [names.join(' / '), g ? t('diet.gramsDay', { g: formatNumber(g, locale()) }) : ''].filter(Boolean).join(' · ');
+  });
   // Reminders tile: overdue count, or the next date. Opening it lands on Reminders filtered by this pet.
   const reminders = remindersQuery();
   const pending = $derived(($reminders ?? []).filter((r) => r.petId === id && r.active).sort((a, b) => a.nextDate.localeCompare(b.nextDate)));
@@ -172,6 +184,10 @@
       <a class="tile link" href={href.reminders}>
         <span class="tile-title">{t('pet.reminders')}</span>
         <span class="tile-sub" class:late={overdue > 0}>{remindersSub}</span>
+      </a>
+      <a class="tile link" href={href.diet(id)}>
+        <span class="tile-title">{t('pet.diet')}</span>
+        <span class="tile-sub">{dietSub}</span>
       </a>
       {#each sections as s (s.key)}
         <div class="tile" aria-disabled="true">

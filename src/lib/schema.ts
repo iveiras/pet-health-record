@@ -10,6 +10,9 @@
  *    reminders.nextTime, completions.scheduledTime).
  *  - 4 (12 Dec 2026): reminders repeat as in Google Calendar: `schedule` becomes `recurrence`,
  *    `onLate` and `endCount`; completions get `doneTime`.
+ *  - 5 (25 Dec 2026): diet. Variants give grams per day (not per meal); segments end at a meal
+ *    (`toDate`, `toMeal`) instead of lasting N meals; prices and package sizes may be unknown;
+ *    supplement dosages are a list of takes (dose, meal, days) instead of dose × times per day.
  *
  *
  * Conventions
@@ -32,7 +35,7 @@ import Dexie, { type Table } from 'dexie';
 import { z } from 'zod';
 
 export const APP_ID = 'pet-health-record';
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /* ───────────────────────── Primitives ───────────────────────── */
 const uuid = z.string().uuid();
@@ -162,17 +165,20 @@ export const HistoryEntry = z
   .strict();
 
 /* ───────────────────────── Diet ─────────────────────────
- * Variant = a mix of foods with its grams per meal (active or inactive).
- * What each meal was is defined by SEGMENTS: "from day D, meal M, variant V,
- * for N meals (or until a later change)". A more recent segment overlays older ones;
- * when an N-meal segment ends, the previous one applies again.
+ * Variant = what a pet eats (active or inactive): a mix of foods and the AMOUNT PER DAY in
+ * grams. Each flavour of a food is its own variant, so the calendar tells them apart. How the
+ * day is split into meals is up to the owners; the pet's `mealsPerDay` says how many there are now.
+ * What each meal was is defined by SEGMENTS: "from day D, meal M, variant V, until day E,
+ * meal N (or until a later change)". A more recent segment overlays older ones; when one ends,
+ * the previous one applies again. Ends are stored as a meal (not as a number of meals), so
+ * changing the meals per day never moves what was recorded (schema 5).
  */
 export const DietVariant = z
   .object({
     ...base,
     petId: uuid,
     name: z.string().min(1),
-    gramsPerMeal: z.number().positive(),
+    gramsPerDay: z.number().positive(),
     active: z.boolean(),
   })
   .strict();
@@ -183,20 +189,25 @@ export const VariantFood = z
     variantId: uuid,
     product: z.string().min(1),
     percent, // the foods of a variant add up to 100
-    packagePrice: cents,
-    packageSizeG: z.number().positive(),
+    packagePrice: cents.nullable(), // null = not known yet (the cost is not shown)
+    packageSizeG: z.number().positive().nullable(),
   })
   .strict();
 
 export const DIET_CHANGES = ['other_food', 'smaller_amount', 'split_in_3', 'easy_digest'] as const;
+/** Changes offered when recording: 'split_in_3' is kept for old data only (the pet's meals per day replaced it). */
+export const OFFERED_DIET_CHANGES = ['other_food', 'smaller_amount', 'easy_digest'] as const;
+export const MAX_MEALS = 6;
+const mealNumber = z.number().int().min(1).max(MAX_MEALS); // 1 = first meal of the day
 
 export const DietSegment = z
   .object({
     ...base,
     petId: uuid,
     fromDate: date,
-    fromMeal: z.number().int().min(1), // 1 = first meal of the day
-    meals: z.number().int().positive().nullable(), // null = until the next change
+    fromMeal: mealNumber,
+    toDate: date.nullable(), // last meal it covers; null = until a later change
+    toMeal: mealNumber.nullable(),
     variantId: uuid.nullable(), // null only when change = 'other_food'
     change: z.enum(DIET_CHANGES).nullable(),
     note: text,
@@ -205,18 +216,33 @@ export const DietSegment = z
 
 /**
  * Supplement = a product (like a variant: active or inactive).
- * Dosages = periods with their dose; a supplement's history is its list of dosages.
+ * Dosages = periods with their takes; a supplement's history is its list of dosages.
  * Changing the dosage closes the current one (toDate = previous day) and opens a new one.
+ * A take is a dose given with a meal (the first, the last, every one, or none in particular)
+ * on some days: every N days counted from the dosage's start, or some weekdays (schema 5).
  */
 export const Supplement = z
   .object({
     ...base,
     petId: uuid,
     product: z.string().min(1),
-    unit: z.string().min(1), // capsule, tablet, ml, sachet…
-    unitsPerPackage: z.number().positive(), // same unit as the dose
-    packagePrice: cents,
+    unit: z.string().min(1), // capsule, tablet, g, ml, cm…
+    unitsPerPackage: z.number().positive().nullable(), // same unit as the dose; null = not known yet
+    packagePrice: cents.nullable(),
     active: z.boolean(),
+  })
+  .strict();
+
+export const TAKE_MEALS = ['first', 'last', 'all', 'any'] as const;
+export const TakeDays = z.union([
+  z.object({ unit: z.literal('days'), every }).strict(), // every N days from the dosage's start (1 = every day)
+  z.object({ unit: z.literal('weeks'), days: z.array(isoWeekdayNum).min(1).max(7) }).strict(), // some weekdays
+]);
+export const SupplementTake = z
+  .object({
+    dose: z.number().positive(),
+    meal: z.enum(TAKE_MEALS),
+    days: TakeDays,
   })
   .strict();
 
@@ -226,8 +252,7 @@ export const SupplementDosage = z
     supplementId: uuid,
     fromDate: date,
     toDate: date.nullable(), // null = current
-    dose: z.number().positive(),
-    timesPerDay: z.number().positive(),
+    takes: z.array(SupplementTake).min(1).max(8),
     note: text,
   })
   .strict();
@@ -428,6 +453,9 @@ export type VariantFood = z.infer<typeof VariantFood>;
 export type DietSegment = z.infer<typeof DietSegment>;
 export type Supplement = z.infer<typeof Supplement>;
 export type SupplementDosage = z.infer<typeof SupplementDosage>;
+export type SupplementTake = z.infer<typeof SupplementTake>;
+export type TakeMeal = (typeof TAKE_MEALS)[number];
+export type DietChange = (typeof DIET_CHANGES)[number];
 export type Photo = z.infer<typeof Photo>;
 export type HealthLog = z.infer<typeof HealthLog>;
 export type HealthLogEvent = z.infer<typeof HealthLogEvent>;
@@ -509,6 +537,23 @@ db.version(4)
     const out = MIGRATIONS[3]({ schemaVersion: 3, tables }).tables;
     await tx.table('reminders').bulkPut(out.reminders);
     await tx.table('completions').bulkPut(out.completions);
+  });
+
+// Schema 5: grams per day, segments ending at a meal, supplement takes (see MIGRATIONS[4]).
+db.version(5)
+  .stores({})
+  .upgrade(async (tx) => {
+    const tables = {
+      pets: await tx.table('pets').toArray(),
+      supplements: await tx.table('supplements').toArray(),
+      dietVariants: await tx.table('dietVariants').toArray(),
+      dietSegments: await tx.table('dietSegments').toArray(),
+      supplementDosages: await tx.table('supplementDosages').toArray(),
+    };
+    const out = MIGRATIONS[4]({ schemaVersion: 4, tables }).tables;
+    await tx.table('dietVariants').bulkPut(out.dietVariants);
+    await tx.table('dietSegments').bulkPut(out.dietSegments);
+    await tx.table('supplementDosages').bulkPut(out.supplementDosages);
   });
 
 /* ───────────────────────── Interface language ─────────────────────────
@@ -1320,71 +1365,202 @@ export function historyErrors(i: HistoryInput, day = today()) {
 }
 
 /* ───────────────────────── Rules: diet ───────────────────────── */
-export type Meal = { date: string; meal: number; variantId: string | null; change: DietSegment['change']; segmentId: string | null };
+export type Meal = { date: string; meal: number; variantId: string | null; change: DietChange | null; segmentId: string | null; note: string };
 
-/** Absolute index of a meal, to count "N meals" across several days. */
-const mealIndex = (d: string, m: number, perDay: number) => daysBetween('2000-01-01', d) * perDay + (m - 1);
+/** Position of a meal, comparable as text ('2026-12-25#2'): meals are numbered 1 to 6. */
+const mealKey = (d: string, m: number) => `${d}#${m}`;
 
 /**
- * Resolves what was (or will be) eaten at each meal in [from, to].
+ * Last meal of a run of N meals from (date, meal), with `perDay` meals a day. Ending at the day's
+ * last meal is stored as MAX_MEALS ("the whole day"), so it still covers that day if meals are added.
+ */
+export function segmentEnd(fromDate: string, fromMeal: number, meals: number, perDay: number): { toDate: string; toMeal: number } {
+  const last = Math.min(fromMeal, perDay) - 1 + Math.max(1, meals) - 1;
+  const toMeal = (last % perDay) + 1;
+  return { toDate: addDays(fromDate, Math.floor(last / perDay)), toMeal: toMeal === perDay ? MAX_MEALS : toMeal };
+}
+
+/** Meals from (date, meal) to (toDate, toMeal), both included, with `perDay` meals a day. */
+export function mealsBetween(fromDate: string, fromMeal: number, toDate: string, toMeal: number, perDay: number): number {
+  return daysBetween(fromDate, toDate) * perDay + Math.min(toMeal, perDay) - Math.min(fromMeal, perDay) + 1;
+}
+
+/**
+ * Resolves what was (or will be) eaten at each meal in [from, to], with `perDay` meals a day.
  * The segment that starts latest (tie: created latest) and covers the meal wins.
  */
 export function resolveMeals(segments: DietSegment[], perDay: number, from: string, to: string): Meal[] {
   const ss = segments
     .filter((s) => !s.deletedAt)
-    .map((s) => ({ s, start: mealIndex(s.fromDate, s.fromMeal, perDay) }))
-    .sort((a, b) => b.start - a.start || b.s.createdAt.localeCompare(a.s.createdAt));
+    .map((s) => ({ s, start: mealKey(s.fromDate, s.fromMeal), end: s.toDate ? mealKey(s.toDate, s.toMeal ?? MAX_MEALS) : null }))
+    .sort((a, b) => b.start.localeCompare(a.start) || b.s.createdAt.localeCompare(a.s.createdAt));
   const out: Meal[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     for (let k = 1; k <= perDay; k++) {
-      const i = mealIndex(d, k, perDay);
-      const m = ss.find(({ s, start }) => start <= i && (s.meals === null || i < start + s.meals));
-      out.push({ date: d, meal: k, variantId: m?.s.variantId ?? null, change: m?.s.change ?? null, segmentId: m?.s.id ?? null });
+      const key = mealKey(d, k);
+      const m = ss.find(({ start, end }) => start <= key && (end === null || key <= end))?.s;
+      out.push({ date: d, meal: k, variantId: m?.variantId ?? null, change: m?.change ?? null, segmentId: m?.id ?? null, note: m?.note ?? '' });
     }
   }
   return out;
 }
 
-/** Cost of one meal of the variant, in cents (unrounded). */
-export function variantMealCost(v: DietVariant, foods: VariantFood[]): number {
-  return foods
-    .filter((f) => f.variantId === v.id && !f.deletedAt)
-    .reduce((s, f) => s + v.gramsPerMeal * (f.percent / 100) * (f.packagePrice / f.packageSizeG), 0);
+/** Live segments that start on a day (to undo a change from the calendar). */
+export const segmentsStartingOn = (segments: DietSegment[], petId: string, day: string) =>
+  segments.filter((s) => !s.deletedAt && s.petId === petId && s.fromDate === day).sort((a, b) => a.fromMeal - b.fromMeal || a.createdAt.localeCompare(b.createdAt));
+
+/** Variants of a pet in the order they were created (their colour and short label follow it). */
+export const petVariants = (variants: DietVariant[], petId: string) =>
+  variants.filter((v) => !v.deletedAt && v.petId === petId).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+
+export const VARIANT_COLOURS = 8;
+/** Colour slot of each variant of a pet (0 to 7), by creation order. */
+export const variantColours = (variants: DietVariant[]) => new Map(variants.map((v, i) => [v.id, i % VARIANT_COLOURS]));
+
+const LINK_WORDS = new Set(['y', 'e', 'de', 'del', 'con', 'and', 'with', 'of', '&', '+', '-', '/', '·']);
+const capital = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
+
+/**
+ * Short label of each variant for the calendar (2–3 letters), from what tells the names apart:
+ * the words every name starts with ("Food4Joe …") are left out. "pollo" → "Po", "toro y conejo" → "TC".
+ * Repeated labels get a number.
+ */
+export function variantLabels(variants: DietVariant[]): Map<string, string> {
+  const words = variants.map((v) => v.name.trim().split(/\s+/).filter(Boolean));
+  const same = (a?: string, b?: string) => !!a && !!b && a.toLocaleLowerCase() === b.toLocaleLowerCase();
+  let common = 0;
+  if (words.length > 1) while (words.every((w) => w.length > common + 1 && same(w[common], words[0][common]))) common++;
+  const raw = words.map((w) => {
+    const rest = w.slice(common).filter((x) => !LINK_WORDS.has(x.toLocaleLowerCase()) && /[\p{L}\p{N}]/u.test(x));
+    if (!rest.length) return capital((w[0] ?? '?').slice(0, 2));
+    return rest.length === 1 ? capital(rest[0].slice(0, 2)) : rest.slice(0, 3).map((x) => x.charAt(0).toLocaleUpperCase()).join('');
+  });
+  const seen = new Map<string, number>();
+  const out = new Map<string, string>();
+  variants.forEach((v, i) => {
+    const n = (seen.get(raw[i]) ?? 0) + 1;
+    seen.set(raw[i], n);
+    out.set(v.id, n === 1 ? raw[i] : `${raw[i]}${n}`);
+  });
+  return out;
+}
+
+/** Cost of one day of the variant in cents (unrounded); null while a food lacks its price or package size. */
+export function variantDayCost(v: DietVariant, foods: VariantFood[]): number | null {
+  const fs = foods.filter((f) => f.variantId === v.id && !f.deletedAt);
+  if (!fs.length) return null;
+  let sum = 0;
+  for (const f of fs) {
+    if (f.packagePrice === null || !f.packageSizeG) return null;
+    sum += v.gramsPerDay * (f.percent / 100) * (f.packagePrice / f.packageSizeG);
+  }
+  return sum;
 }
 
 export const DAYS_PER_MONTH = 30.4375;
 export type Cost = { perMeal: number; perDay: number; perMonth: number };
 const fromDaily = (perDay: number, mealsPerDay: number): Cost => ({ perMeal: perDay / mealsPerDay, perDay, perMonth: perDay * DAYS_PER_MONTH });
 
-/** Average FOOD cost from the resolved meals. Ignores "other food". */
-export function foodCost(meals: Meal[], variants: DietVariant[], foods: VariantFood[], perDay: number): Cost {
-  const cost = new Map(variants.map((v) => [v.id, variantMealCost(v, foods)]));
-  const valid = meals.filter((m) => m.variantId && cost.has(m.variantId) && m.change !== 'other_food');
-  const perMeal = valid.length ? valid.reduce((s, m) => s + cost.get(m.variantId!)!, 0) / valid.length : 0;
-  return { perMeal, perDay: perMeal * perDay, perMonth: perMeal * perDay * DAYS_PER_MONTH };
+/** Meals that count for the food cost and the amount: with a variant, and not "other food". */
+const fedMeals = (meals: Meal[]) => meals.filter((m) => m.variantId && m.change !== 'other_food');
+
+/** Average FOOD cost of the resolved meals: null when none is recorded or a price is missing. */
+export function foodCost(meals: Meal[], variants: DietVariant[], foods: VariantFood[], perDay: number): Cost | null {
+  const byId = new Map(variants.map((v) => [v.id, v]));
+  const valid = fedMeals(meals).filter((m) => byId.has(m.variantId!));
+  if (!valid.length) return null;
+  let sum = 0;
+  for (const m of valid) {
+    const c = variantDayCost(byId.get(m.variantId!)!, foods);
+    if (c === null) return null;
+    sum += c;
+  }
+  return fromDaily(sum / valid.length, perDay);
 }
 
-/** Daily cost of a supplement dosage, in cents. */
-export const dosageDailyCost = (s: Supplement, d: SupplementDosage) => (d.dose * d.timesPerDay * s.packagePrice) / s.unitsPerPackage;
+/** Grams of food on a day: each meal takes its share of its variant's daily amount. */
+export function gramsOn(meals: Meal[], variants: DietVariant[], perDay: number): number {
+  const byId = new Map(variants.map((v) => [v.id, v]));
+  return fedMeals(meals).reduce((s, m) => s + (byId.get(m.variantId!)?.gramsPerDay ?? 0) / perDay, 0);
+}
 
-/** Supplement cost of a pet on a given day (dosages in force that day). */
-export function supplementsDailyCost(sups: Supplement[], dosages: SupplementDosage[], petId: string, day: string): number {
+/* Supplements */
+const isoWeekdayOf = (d: string) => ((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7) + 1; // 1 = Monday
+
+/** Whether a take is given on a day: every N days counted from the dosage's start, or on its weekdays. */
+export const takeOn = (t: SupplementTake, from: string, day: string) =>
+  day >= from && (t.days.unit === 'days' ? daysBetween(from, day) % t.days.every === 0 : t.days.days.includes(isoWeekdayOf(day)));
+
+const inForce = (d: SupplementDosage, day: string) => !d.deletedAt && d.fromDate <= day && (d.toDate === null || day <= d.toDate);
+
+/** Amount given on a day, in the supplement's unit ('all' counts once per meal). */
+export function dosageAmountOn(d: SupplementDosage, day: string, perDay: number): number {
+  if (!inForce(d, day)) return 0;
+  return d.takes.reduce((s, t) => s + (takeOn(t, d.fromDate, day) ? t.dose * (t.meal === 'all' ? perDay : 1) : 0), 0);
+}
+
+/** Amount given in a week (for "11 a week"): every N days counts 7 / N times. */
+export const weeklyAmount = (takes: SupplementTake[], perDay: number) =>
+  takes.reduce((s, t) => s + t.dose * (t.meal === 'all' ? perDay : 1) * (t.days.unit === 'days' ? 7 / t.days.every : t.days.days.length), 0);
+
+/** Cost of one unit of the supplement in cents; null while its price or package size is missing. */
+export const unitCost = (s: Supplement) => (s.packagePrice === null || !s.unitsPerPackage ? null : s.packagePrice / s.unitsPerPackage);
+
+/** Supplement cost of a pet on a day (dosages in force that day); null when a price is missing. */
+export function supplementsDailyCost(sups: Supplement[], dosages: SupplementDosage[], petId: string, day: string, perDay: number): number | null {
   const byId = new Map(sups.filter((s) => !s.deletedAt && s.petId === petId).map((s) => [s.id, s]));
-  return dosages
-    .filter((d) => !d.deletedAt && byId.has(d.supplementId) && d.fromDate <= day && (d.toDate === null || day <= d.toDate))
-    .reduce((t, d) => t + dosageDailyCost(byId.get(d.supplementId)!, d), 0);
+  let sum = 0;
+  for (const d of dosages) {
+    const s = byId.get(d.supplementId);
+    const amount = s ? dosageAmountOn(d, day, perDay) : 0;
+    if (!amount) continue;
+    const u = unitCost(s!);
+    if (u === null) return null;
+    sum += amount * u;
+  }
+  return sum;
 }
 
-/** Average food + supplements cost in [from, to]. Per meal = per day ÷ meals per day. */
+export type DietCost = { food: Cost | null; supplements: Cost | null; total: Cost | null };
+
+/**
+ * Average food + supplements cost in [from, to] (null parts: nothing recorded or a price missing).
+ * Supplements are averaged from the first day any of them was given, so a new pet's cost is not diluted.
+ */
 export function totalCost(a: {
   meals: Meal[]; variants: DietVariant[]; foods: VariantFood[]; mealsPerDay: number;
   supplements: Supplement[]; dosages: SupplementDosage[]; petId: string; from: string; to: string;
-}): { food: Cost; supplements: Cost; total: Cost } {
+}): DietCost {
   const food = foodCost(a.meals, a.variants, a.foods, a.mealsPerDay);
-  let sum = 0, days = 0;
-  for (let d = a.from; d <= a.to; d = addDays(d, 1), days++) sum += supplementsDailyCost(a.supplements, a.dosages, a.petId, d);
-  const supplements = fromDaily(days ? sum / days : 0, a.mealsPerDay);
-  return { food, supplements, total: fromDaily(food.perDay + supplements.perDay, a.mealsPerDay) };
+  const mine = new Set(a.supplements.filter((s) => !s.deletedAt && s.petId === a.petId).map((s) => s.id));
+  const starts = a.dosages.filter((d) => !d.deletedAt && mine.has(d.supplementId)).map((d) => d.fromDate).sort();
+  const from = starts.length && starts[0] > a.from ? starts[0] : a.from;
+  let supplements: Cost | null = fromDaily(0, a.mealsPerDay);
+  if (from <= a.to) {
+    let sum = 0, days = 0;
+    for (let d = from; d <= a.to; d = addDays(d, 1), days++) {
+      const c = supplementsDailyCost(a.supplements, a.dosages, a.petId, d, a.mealsPerDay);
+      if (c === null) {
+        supplements = null;
+        break;
+      }
+      sum += c;
+    }
+    if (supplements) supplements = fromDaily(days ? sum / days : 0, a.mealsPerDay);
+  }
+  const total = food && supplements ? fromDaily(food.perDay + supplements.perDay, a.mealsPerDay) : null;
+  return { food, supplements, total };
+}
+
+/** Products still without price or package size, among a pet's active variants and supplements. */
+export function missingPrices(variants: DietVariant[], foods: VariantFood[], supplements: Supplement[], petId: string): string[] {
+  const live = new Set(variants.filter((v) => !v.deletedAt && v.active && v.petId === petId).map((v) => v.id));
+  const names = [
+    ...foods.filter((f) => !f.deletedAt && live.has(f.variantId) && (f.packagePrice === null || !f.packageSizeG)).map((f) => f.product.trim()),
+    ...supplements.filter((s) => !s.deletedAt && s.active && s.petId === petId && unitCost(s) === null).map((s) => s.product.trim()),
+  ];
+  const seen = new Set<string>();
+  return names.filter((n) => !seen.has(n.toLocaleLowerCase()) && seen.add(n.toLocaleLowerCase()));
 }
 
 /** Latest date (<= today) on which each variant was eaten. */
@@ -1394,22 +1570,73 @@ export function lastVariantDate(meals: Meal[], day = today()) {
   return m;
 }
 
-/** Latest date (<= today) on which each supplement was given. */
+const LOOKAROUND = 400; // days searched for the previous or next take (every N days goes up to 999)
+
+/** Latest date (<= day) on which each supplement was given. */
 export function lastSupplementDate(dosages: SupplementDosage[], day = today()) {
   const m = new Map<string, string>();
   for (const d of dosages) {
     if (d.deletedAt || d.fromDate > day) continue;
-    const last = d.toDate === null || d.toDate > day ? day : d.toDate;
-    if (!m.has(d.supplementId) || m.get(d.supplementId)! < last) m.set(d.supplementId, last);
+    const top = d.toDate === null || d.toDate > day ? day : d.toDate;
+    for (let x = top, i = 0; x >= d.fromDate && i < LOOKAROUND; x = addDays(x, -1), i++) {
+      if (!d.takes.some((t) => takeOn(t, d.fromDate, x))) continue;
+      if (!m.has(d.supplementId) || m.get(d.supplementId)! < x) m.set(d.supplementId, x);
+      break;
+    }
   }
   return m;
 }
 
-/** Changes the dosage from a date: closes the current one the day before and creates the new one. */
-export function changeDosage(current: SupplementDosage | null, next: Omit<SupplementDosage, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>) {
-  const closed = current ? touch({ ...current, toDate: addDays(next.fromDate, -1) }) : null;
-  return { closed, created: { ...newRecord(), ...next } as SupplementDosage };
+/** Next date (>= day) on which each supplement will be given, while a dosage is in force. */
+export function nextSupplementDate(dosages: SupplementDosage[], day = today()) {
+  const m = new Map<string, string>();
+  for (const d of dosages) {
+    if (d.deletedAt || (d.toDate !== null && d.toDate < day)) continue;
+    for (let x = d.fromDate > day ? d.fromDate : day, i = 0; (d.toDate === null || x <= d.toDate) && i < LOOKAROUND; x = addDays(x, 1), i++) {
+      if (!d.takes.some((t) => takeOn(t, d.fromDate, x))) continue;
+      if (!m.has(d.supplementId) || m.get(d.supplementId)! > x) m.set(d.supplementId, x);
+      break;
+    }
+  }
+  return m;
 }
+
+/** What goes with each meal on a day, and what goes with no meal in particular. */
+export type DayTakes = { meals: { supplementId: string; dose: number }[][]; free: { supplementId: string; dose: number }[] };
+
+export function takesOn(supplements: Supplement[], dosages: SupplementDosage[], petId: string, day: string, perDay: number): DayTakes {
+  const mine = new Map(supplements.filter((s) => !s.deletedAt && s.petId === petId).map((s) => [s.id, s]));
+  const meals: Map<string, number>[] = Array.from({ length: perDay }, () => new Map());
+  const free = new Map<string, number>();
+  const add = (into: Map<string, number>, id: string, dose: number) => into.set(id, (into.get(id) ?? 0) + dose);
+  for (const d of dosages) {
+    if (!mine.has(d.supplementId) || !inForce(d, day)) continue;
+    for (const t of d.takes) {
+      if (!takeOn(t, d.fromDate, day)) continue;
+      if (t.meal === 'any') add(free, d.supplementId, t.dose);
+      else if (t.meal === 'all') meals.forEach((m) => add(m, d.supplementId, t.dose));
+      else add(meals[t.meal === 'first' ? 0 : perDay - 1], d.supplementId, t.dose);
+    }
+  }
+  // In the order the supplements were added.
+  const order = new Map([...mine.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map((s, i) => [s.id, i]));
+  const list = (m: Map<string, number>) => [...m].sort((a, b) => order.get(a[0])! - order.get(b[0])!).map(([supplementId, dose]) => ({ supplementId, dose }));
+  return { meals: meals.map(list), free: list(free) };
+}
+
+/**
+ * Changes the dosage from a date: closes the current one the day before and creates the new one.
+ * From the same day the current one started, the current one is just replaced.
+ */
+export function changeDosage(current: SupplementDosage | null, next: Pick<SupplementDosage, 'supplementId' | 'fromDate' | 'takes' | 'note'>, at = now()) {
+  if (current && current.fromDate >= next.fromDate)
+    return { closed: null, created: { ...current, takes: next.takes, note: next.note, fromDate: next.fromDate, updatedAt: at } as SupplementDosage };
+  const closed = current ? { ...current, toDate: addDays(next.fromDate, -1), updatedAt: at } : null;
+  return { closed, created: { ...newRecord(), createdAt: at, updatedAt: at, ...next, toDate: null } as SupplementDosage };
+}
+
+/** Same takes (to know whether the dosage changed). */
+export const sameTakes = (a: SupplementTake[], b: SupplementTake[]) => canonical(a) === canonical(b);
 
 /* ───────────────────────── Rules: body marks ───────────────────────── */
 export function bodyMarkStatus(m: BodyMark, notes: BodyMarkNote[]): string {
@@ -1599,6 +1826,39 @@ export const MIGRATIONS: Record<number, (f: any) => any> = {
     tables.completions = (tables.completions ?? []).map((c: any) => ({ ...c, doneTime: null }));
     return { ...f, schemaVersion: 4, tables };
   },
+  /**
+   * 4 → 5 (diet): grams per meal × the pet's meals per day become grams per day; a segment of N
+   * meals ends at its last meal (counted with the pet's meals per day); a dosage of a dose × times
+   * per day becomes one take: with every meal when the times are the pet's meals, else with no
+   * particular meal (the daily amount), every N days when it was less than once a day.
+   * Timestamps are kept, so both phones migrate to the same records.
+   */
+  4: (f) => {
+    const tables = { ...f.tables };
+    const perDay = new Map<string, number>((tables.pets ?? []).map((p: any) => [p.id, p.mealsPerDay ?? 2]));
+    const mealsOf = (petId: string) => perDay.get(petId) ?? 2;
+    tables.dietVariants = (tables.dietVariants ?? []).map((v: any) => {
+      const { gramsPerMeal, ...rest } = v;
+      return { ...rest, gramsPerDay: gramsPerMeal * mealsOf(v.petId) };
+    });
+    tables.dietSegments = (tables.dietSegments ?? []).map((s: any) => {
+      const { meals, ...rest } = s;
+      return { ...rest, ...(meals == null ? { toDate: null, toMeal: null } : segmentEnd(s.fromDate, s.fromMeal, meals, mealsOf(s.petId))) };
+    });
+    const supPet = new Map<string, string>((tables.supplements ?? []).map((x: any) => [x.id, x.petId]));
+    tables.supplementDosages = (tables.supplementDosages ?? []).map((d: any) => {
+      const { dose, timesPerDay, ...rest } = d;
+      const n = mealsOf(supPet.get(d.supplementId) ?? '');
+      const take =
+        timesPerDay < 1
+          ? { dose, meal: 'any', days: { unit: 'days', every: Math.max(1, Math.round(1 / timesPerDay)) } }
+          : timesPerDay === n && n > 1
+            ? { dose, meal: 'all', days: { unit: 'days', every: 1 } }
+            : { dose: Math.round(dose * timesPerDay * 1000) / 1000, meal: 'any', days: { unit: 'days', every: 1 } };
+      return { ...rest, takes: [take] };
+    });
+    return { ...f, schemaVersion: 5, tables };
+  },
 };
 
 /** Lower case, no accents, single spaces: "  Medicación " → "medicacion". */
@@ -1787,11 +2047,11 @@ export function checkConsistency(t: Tables): Problem[] {
     else if (round(s) !== 100) err('dietVariants', v.id, 'check.mixNot100');
   }
   for (const s of alive('dietSegments')) {
-    const p = pets.get(s.petId);
     const v = s.variantId ? variants.get(s.variantId) : undefined;
     if (v && v.petId !== s.petId) err('dietSegments', s.id, 'check.variantOfOtherPet');
     if (!s.variantId && s.change !== 'other_food') err('dietSegments', s.id, 'check.segmentWithoutVariant');
-    if (p && s.fromMeal > p.mealsPerDay) err('dietSegments', s.id, 'check.mealOutOfRange');
+    if ((s.toDate === null) !== (s.toMeal === null)) err('dietSegments', s.id, 'check.segmentEndIncomplete');
+    else if (s.toDate !== null && `${s.toDate}#${s.toMeal}` < `${s.fromDate}#${s.fromMeal}`) err('dietSegments', s.id, 'check.endBeforeStart');
   }
   const dosages = new Map<string, SupplementDosage[]>();
   for (const d of alive('supplementDosages')) {

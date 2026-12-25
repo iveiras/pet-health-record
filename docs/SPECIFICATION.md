@@ -127,26 +127,26 @@ All colours (app and per pet, light and dark) are defined in `src/lib/themes.ts`
 - **Sharing**, in the app's current language: **as text** (the system share sheet, or copied to the clipboard where there is none) and **as PDF or on paper** through the phone's print window ("Save as PDF"): the printed page has a heading with the pet and the date, light colours and no app chrome; the file is named "Summary <pet> <date>".
 
 ### 5.4 Diet
-- **Meals per day**: configured per pet.
-- **Variant**: name, grams per meal and foods with their mix percentage, which must add up to 100 %. Each food has its package price and package size in grams.
-- **Active and inactive**: a variant can be active or inactive. Inactive variants are not offered in the calendar but keep their history and can be reactivated.
-- **"Variants" screen**: active and inactive variants, each with its cost per meal and **its latest meal** (`lastVariantDate`); active and inactive supplements with **their latest dose** (`lastSupplementDate`); and the average-cost table for the last 30 days.
-- **Monthly calendar**: each day is coloured by the variant(s) of its meals. Planned future days have a dashed border, changes show a short tag, and digestive events can be overlaid.
-- **Tapping a day** opens a sheet: from which meal, what was eaten (active variants), an optional change, and until when.
-  - **Past day**: for how many meals, or "until today".
-  - **Future day**: until the next change, or for N meals.
-- **Changes** and their tags: Other food (**Other**), Smaller amount (**−**), Split into 3 (**3×**), Easy-to-digest (**ED**). Plus an optional note. (Spanish tags: Otra, −, 3×, FD.)
-- **Segment model** (`DietSegment`, `resolveMeals`): each entry is a segment "from day D, meal M, for N meals (or open-ended)". For each meal, the segment that starts latest and covers it wins. When an N-meal segment ends, **the previous one applies again**, so a few days' exception never requires rewriting the usual diet.
+Reached from the profile's **Diet** tile, which shows what the pet eats today and how much ("Food4Joe pork · 850 g a day"). The screen has two tabs, **Diet** and **Calendar**; the centre pet button switches pet and stays in the same tab.
+- **Variant**: what a pet eats. Name, **grams per day** and foods with their mix percentage, which must add up to 100 %. Each food has its package size in grams and its package price, both **optional** (prices are often added later; costs that need a missing one show "—"). **Each flavour of a food is its own variant** ("Food4Joe chicken", "Food4Joe turkey"…), so the calendar can tell which one was eaten. **Duplicate (another flavour)** opens a new variant filled in from the current one. Typing a product already used for any pet fills its package and price.
+- **Meals per day**: set per pet with − / + on the Diet tab. The daily amount is split among the meals as the owners like (e.g. 850 g as 2 × 425 g or 300 + 300 + 250 g). Changing the number of meals never moves what was recorded. When the grams of a variant change, a checkbox applies the same grams to the pet's other active variants.
+- **Active and inactive**: inactive variants are not offered in the calendar but keep their history and can be reactivated. A variant that was never recorded in the calendar can be deleted; one that was can only be deactivated.
+- **Short label and colour**: each variant gets a colour (by creation order, eight slots that exist in light and dark mode) and a short label taken from what tells the names apart: the words every name starts with are left out, then the initials of the rest, or its first two letters ("pollo" → Po, "toro y conejo" → TC). Repeated labels get a number. The label goes with the colour everywhere, so colour is never the only cue.
+- **The day card** (top of the Diet tab, today by default, ‹ › for other days): what is eaten (with its label, or meal by meal when meals differ), the grams of the day and the number of meals, and the supplements of that day grouped by meal ("Meal 1: bone broth 60 g, chondroprotector 1 tablet, Omega 3 1 capsule"; the last meal says so) and "With no set meal". "Record what it eats from this day" opens the change sheet for that day.
+- **Diet tab lists**: active variants (label, grams per day, cost per day or "no price", foods, **latest meal**, `lastVariantDate`) and supplements (their takes, amount per week, cost per day, and the next day it is given when not every day); inactive ones folded below each list. Then the average-cost table for the last 30 days and, when prices are missing, which ones.
+- **Monthly calendar** (Calendar tab): each day takes the colour and label of what was eaten, in bands when its meals differ; planned future days have a dashed border; changes show a short tag; the months slide. A legend lists the variants and changes of the month. Below, the **30-day summary**: % of the recorded meals per variant and meals with changes. (Digestive events will be overlaid from phase 5, shown as a time coincidence, not a cause.)
+- **Tapping a day** opens a sheet: what is recorded that day, the changes that start that day (each can be deleted), from which meal, what it eats (active variants), an optional change, until when (**the next change**, **for N meals**, or, on past days, **until today**) and a note. A change that starts at the same meal as an existing one replaces it.
+- **Changes** and their tags: Other food (**Other**), Smaller amount (**−**), Easy-to-digest (**ED**). (Spanish tags: Otra, −, FD.) "Split into 3" (**3×**) is no longer offered (the meals per day replace it) but old records keep showing it.
+- **Segment model** (`DietSegment`, `resolveMeals`): each entry is a segment "from day D, meal M, until day E, meal N (or until a later change)". For each meal, the segment that starts latest (tie: recorded latest) and covers it wins. When a segment ends, **the previous one applies again**, so a few days' exception never requires rewriting the usual diet. The end is stored as a meal, not as a number of meals; ending at a day's last meal is stored as meal 6 ("the whole day"), so adding a meal later still falls inside it.
 - **Cost** (`totalCost`): table with rows Food, Supplements and **Total**, and columns per meal, per day and per month.
-  - Food (`foodCost`): average of the resolved meals in the period, excluding "other food" meals.
-  - Supplements (`supplementsDailyCost`): daily average of the dosages in force on each day of the period.
+  - Food (`foodCost`): average cost per day of the variants of the resolved meals in the period, excluding "other food" meals. "—" when nothing is recorded or a price is missing.
+  - Supplements (`supplementsDailyCost`): daily average of what is given each day, from the first day any of them is given. "—" when a price is missing.
   - Per meal = per day ÷ meals per day; per month = per day × 30.44.
-- **30-day summary**: % of meals per variant, meals with changes, and coincidences with digestive events. Shown as a time coincidence, not a cause.
 - **Supplements**, with the same concept as variants:
-  - **Supplement**: product, free unit (capsule, ml, sachet…), units per package, package price, and active or inactive.
-  - **Dosages** (`SupplementDosage`): each period with dose and times per day, from and to. A supplement's **history** is its list of dosages.
-  - "Change dosage from a date" closes the current one on the previous day and opens a new one (`changeDosage`). Deactivating the supplement closes the current dosage today; reactivating it opens a new one.
-  - "Edit supplement" screen: product details, current dosage, dosage history and status.
+  - **Supplement**: product, free unit (capsule, tablet, g, ml, cm, sachet…; offered as suggestions), units per package and package price (both optional), and active or inactive.
+  - **Dosages** (`SupplementDosage`): each period, from and to, has one or more **takes**: a dose, **with which meal** (the first, the last, every one, or no set meal) and **which days** (every day, every N days counted from the dosage's start, or some weekdays). For example Omega 3 "1 capsule with the last meal every day" plus "1 capsule with the first meal on Mon, Wed, Fri and Sun" (11 a week), or malt "1 cm, no set meal, every 2 days". A supplement's **history** is its list of dosages.
+  - Changing the takes asks "New dosage from" (today by default): the current dosage closes the day before and a new one opens (`changeDosage`); from the day the current one started, it is just replaced. Deactivating the supplement closes the current dosage today; reactivating it opens a new one today with the last takes.
+  - "Edit supplement" screen: product details, the current takes, the dosage history and status.
 
 ### 5.5 Health tracking
 The type is chosen from a **drop-down**: Digestive, Respiratory, Other, Lumps and Wounds.
@@ -204,6 +204,7 @@ Everything recorded in v1 must be recoverable in v2 and v3. Rules:
 - **Schema 2** (phase 2 adjustments): reminders' `repeat` becomes `schedule` (none → once; every N → interval), with `startDate` (the earliest date known in the group: its next dates and completions), `endDate: null` and `time: null`; the text `customType` becomes a record in `reminderTypes`, referenced by `customTypeId`. So that both phones migrate to **exactly the same records** (and merging them changes nothing), each type's id is derived from its name (a UUID v8 from a hash of the lower-case name) and its dates are a fixed 2020-01-01; reminders keep their `updatedAt`. Both phones must be updated before syncing again; files exported before the update still import.
 - **Schema 3** (before phase 3): the **Treatment** type and doses (`schedule` `hourly`, `reminders.nextTime`, `completions.scheduledTime`, both null until now). Reminders of an own type whose name means it ("Medicación", "Medicamentos", "Tratamiento"…, without accents or case) become Treatment, and that own type is deleted with its own `updatedAt` as deletion date; nothing else changes its timestamps, so both phones migrate to the same records again. `samples/schema-2.json` is kept as a fixture.
 - **Schema 4** (reminders as in Google Calendar): `schedule` becomes `recurrence` + `onLate`, keeping how each series behaves: once → no repetition; every N (interval) → every N of its unit, **shifted**, with its day taken from the next date (weekday, day of the month, or day and month); weekly, monthly and yearly fixed dates and doses every N hours → the same rule, **skipped**. A reminder that does not repeat gets the default of its type. The end date stays (none without repetition), `endCount` is null and completions get `doneTime: null`. Timestamps are kept, so both phones migrate to the same records again. `samples/schema-3.json` is kept as a fixture.
+- **Schema 5** (phase 4, diet): variants give **grams per day** (`gramsPerDay` = the old grams per meal × the pet's meals per day); segments end at a meal (`toDate`, `toMeal`) instead of lasting N meals (`meals`), counted with the pet's meals per day; package prices and sizes may be null; a dosage's `dose` × `timesPerDay` becomes a list of `takes`: with every meal when the times were the pet's meals, otherwise one take with no set meal carrying the daily amount, every N days when it was less than once a day. Timestamps are kept, so both phones migrate to the same records. `samples/schema-4.json` is kept as a fixture (the reminders of the schema-3 sample plus diet records in schema-4 shapes, which no screen could create).
 - **Merging across versions**: both phones must run the same app version to merge. If not, the app asks to update the one that is behind.
 
 ## 6. Data model
@@ -217,9 +218,9 @@ The full definition is in `schema.ts`. Table overview:
 | `reminders`, `completions` | Reminders (repetition, what happens when late, start, end date or number of times, time; next date and, for doses, next dose time) and each completion (actual and scheduled date, dose time and time done; `skipped` for a skipped repetition) |
 | `reminderTypes` | The user's own reminder types (name) |
 | `history` | Medical milestones and treatments with a period |
-| `dietVariants`, `variantFoods` | Diet variants and their food mix |
-| `dietSegments` | What was or will be eaten, as segments |
-| `supplements`, `supplementDosages` | Supplements (active or inactive) and their dosage history |
+| `dietVariants`, `variantFoods` | Diet variants (one per flavour, grams per day) and their food mix (optional package size and price) |
+| `dietSegments` | What was or will be eaten, as segments from a meal to a meal (or open-ended) |
+| `supplements`, `supplementDosages` | Supplements (active or inactive) and their dosage history; each dosage is a list of takes (dose, meal, days) |
 | `photos` | Each pet's photo (base64, 512 px) |
 | `healthLogs`, `healthLogEvents` | Digestive, respiratory and other tracking |
 | `bodyMarks`, `bodyMarkNotes` | Lumps and wounds, with their notes |
@@ -238,7 +239,7 @@ The full definition is in `schema.ts`. Table overview:
 | 1 | Profile (edit details and photo), weight (individual and global) | The 5 pets with their details, photo and weights, with chart; the photo reaches the other phone on import |
 | 2 | Reminders: form, list, filters, mark as done with shifting, skip a repetition, calendar, add to Google Calendar. Swipe the centre pet button to change pet (§4). Adjustments: fixed-date series, start and end dates, time of day, own types (schema 2); Overview with large photos; first tab "Profile". Then: doses several times a day, Treatment type shown as the profile's current treatment, calendar on the Overview, sliding months (schema 3). Then: reminders as in Google Calendar, a date that may repeat (usual options and custom: every N hours, days, weeks, months or years, weekdays, nth weekday, ending on a date or after N times) and, when it repeats, skipped or shifted when late (schema 4) | Completing late shifts a series that shifts; one that is skipped keeps its dates |
 | 3 | History: entries, treatments from the Treatment reminders, ongoing treatments, filters, short and extended summaries shared as text or PDF. With it, reminder adjustments: Today highlighted and overdue ones set apart, Skip on every card (one-off reminders included), menus with a handle that close by dragging down or tapping outside | The extended summary shows descriptions and latest dates |
-| 4 | Diet: variants, calendar, change sheet, supplements with dosages, total cost | An N-meal exception reverts to the previous variant on its own, and the total cost adds food and supplements |
+| 4 | Diet: variants (one per flavour, grams per day), meals per day, day card, calendar, change sheet, supplements with takes per meal and day, total cost with optional prices (schema 5) | An N-meal exception reverts to the previous variant on its own, and the total cost adds food and supplements |
 | 5 | Health tracking: events and body marks with silhouettes, zoom and drag | Marks show on the 4 views with their status colour |
 | 6 | Pet sitting | Instructions can be copied to send them |
 
@@ -265,7 +266,9 @@ Each phase adds its texts in both languages. At the end of each phase: export a 
 - Interface in Spanish (default) and English, chosen in Settings and stored per phone. Data stores codes, not translated text.
 - Appearance: System (default), Light or Dark, chosen in Settings and stored per phone; every palette exists in both modes.
 - English project name: "Pet Health Record"; repository `pet-health-record`. The repository's reference documentation is in English.
-- No alternation percentages: the calendar decides what is eaten.
+- No alternation percentages: the calendar decides what is eaten. Each flavour is its own variant, so the calendar records which one was eaten.
+- A variant gives the grams per day; the pet's meals per day say how many meals there are now, and the owners split the amount as they like.
+- Prices and package sizes are optional: the cost shows once they are known.
 - Wound treatment is free text; its progress is followed with notes.
 - Reminders have no "advance notice". They repeat as in Google Calendar; whether a late one moves the series is a separate choice per reminder (skipped or shifted, by default from its type: treatments are skipped). A time of day is optional.
 - Own reminder types are records (renamable), not free text.
