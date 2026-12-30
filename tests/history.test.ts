@@ -58,6 +58,7 @@ const entry = (over: Partial<HistoryInput> & { deletedAt?: string }): HistoryEnt
     dosage: '',
     description: '',
     clinic: '',
+    documents: [],
     relevant: false,
     ...over,
   });
@@ -246,6 +247,7 @@ describe('history entries', () => {
     description: ' Bien ',
     clinic: '',
     relevant: false,
+    documents: [],
     ...over,
   });
 
@@ -255,8 +257,29 @@ describe('history entries', () => {
     expect(cleanHistoryInput(input({ type: 'treatment', endDate: '' as unknown as null }))).toMatchObject({ endDate: null });
   });
 
+  it('keep the links to their documents, cleaned', () => {
+    const url = 'https://drive.google.com/file/d/abc/view?usp=drive_link';
+    const documents = [
+      { name: ' Bioquímica ', url: ` ${url} ` },
+      { name: '', url: `Informe.pdf ${url}` }, // shared from Drive with the file's name
+      { name: '', url: '' },
+    ];
+    expect(historyErrors(input({ documents }), DAY).documents).toBe(false);
+    expect(cleanHistoryInput(input({ documents })).documents).toEqual([
+      { name: 'Bioquímica', url },
+      { name: '', url },
+    ]);
+  });
+
+  it('accept only https links, and no name without its link', () => {
+    for (const url of ['drive', 'http://drive.google.com/x', 'javascript:alert(1)', 'https://', 'https:///x'])
+      expect(historyErrors(input({ documents: [{ name: '', url }] }), DAY).documents, url).toBe(true);
+    expect(historyErrors(input({ documents: [{ name: 'Informe', url: ' ' }] }), DAY).documents).toBe(true);
+    expect(HistoryEntry.shape.documents.safeParse([{ name: '', url: 'javascript:alert(1)' }]).success).toBe(false);
+  });
+
   it('need a title, a date not in the future and an end not before the start', () => {
-    expect(historyErrors(input(), DAY)).toEqual({ title: false, date: false, end: false });
+    expect(historyErrors(input(), DAY)).toEqual({ title: false, date: false, end: false, documents: false });
     expect(historyErrors(input({ title: ' ', date: '2026-12-16' }), DAY)).toMatchObject({ title: true, date: true });
     expect(historyErrors(input({ type: 'treatment', endDate: '2026-11-30' }), DAY).end).toBe(true);
     expect(historyErrors(input({ type: 'treatment', endDate: '2027-01-30' }), DAY).end).toBe(false); // a treatment may end later
@@ -273,7 +296,7 @@ describe('history in the database', async () => {
       for (const tb of db.tables) await tb.clear();
     });
     await initData();
-    const id = await saveHistoryEntry({ petId: P1, date: '2026-12-01', endDate: null, type: 'diagnosis', title: 'Otitis', dosage: '', description: '', clinic: 'Sur', relevant: true });
+    const id = await saveHistoryEntry({ petId: P1, date: '2026-12-01', endDate: null, type: 'diagnosis', title: 'Otitis', dosage: '', description: '', clinic: 'Sur', relevant: true, documents: [{ name: 'Informe', url: 'https://drive.google.com/file/d/abc/view' }] });
     const first = (await getHistoryEntry(id))!;
     expect(first).toMatchObject({ title: 'Otitis', relevant: true, deletedAt: null });
     await new Promise((r) => setTimeout(r, 5));
@@ -285,7 +308,7 @@ describe('history in the database', async () => {
     expect(await getHistoryEntry(id)).toBeUndefined();
     expect((await db.history.get(id))!.deletedAt).not.toBeNull();
 
-    const other = await saveHistoryEntry({ petId: P2, date: '2026-12-01', endDate: null, type: 'vaccine', title: 'Rabia', dosage: '', description: '', clinic: '', relevant: false });
+    const other = await saveHistoryEntry({ petId: P2, date: '2026-12-01', endDate: null, type: 'vaccine', title: 'Rabia', dosage: '', description: '', clinic: '', relevant: false, documents: [] });
     await deletePet(P2);
     expect(await getHistoryEntry(other)).toBeUndefined();
     expect(S.checkConsistency(await S.readAll()).filter((p) => p.level === 'error')).toEqual([]);

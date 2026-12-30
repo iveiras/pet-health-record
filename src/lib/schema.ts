@@ -13,7 +13,7 @@
  *  - 5 (25 Dec 2026): diet. Variants give grams per day (not per meal); segments end at a meal
  *    (`toDate`, `toMeal`) instead of lasting N meals; prices and package sizes may be unknown;
  *    supplement dosages are a list of takes (dose, meal, days) instead of dose × times per day.
- *
+ *  - 6 (30 Dec 2026): medical history entries get `documents`: links to their reports and results.
  *
  * Conventions
  *  - Every record: id (UUID), createdAt, updatedAt (UTC, toISOString()),
@@ -35,7 +35,7 @@ import Dexie, { type Table } from 'dexie';
 import { z } from 'zod';
 
 export const APP_ID = 'pet-health-record';
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /* ───────────────────────── Primitives ───────────────────────── */
 const uuid = z.string().uuid();
@@ -149,6 +149,15 @@ export const Completion = z
  * `treatment` records one with no doses to follow (e.g. a past one), with `endDate` and `dosage`.
  * "Ongoing" = date <= today <= endDate (derived).
  */
+/** A report or result of an entry, kept elsewhere (Google Drive): only its link is stored. */
+export const HistoryDocument = z
+  .object({
+    name: z.string(), // "Biochemistry"; '' = shown as "Document"
+    url: z.string().regex(/^https:\/\/[^\s/]+(\/\S*)?$/), // https only: it is opened from the app
+  })
+  .strict();
+export const MAX_DOCUMENTS = 20;
+
 export const HistoryEntry = z
   .object({
     ...base,
@@ -161,6 +170,7 @@ export const HistoryEntry = z
     description: text,
     clinic: text,
     relevant: z.boolean(), // included in the short summary
+    documents: z.array(HistoryDocument).max(MAX_DOCUMENTS), // schema 6
   })
   .strict();
 
@@ -447,6 +457,7 @@ export type UserReminderType = z.infer<typeof UserReminderType>;
 export type Recurrence = z.infer<typeof Recurrence>;
 export type OnLate = (typeof ON_LATE)[number];
 export type Completion = z.infer<typeof Completion>;
+export type HistoryDocument = z.infer<typeof HistoryDocument>;
 export type HistoryEntry = z.infer<typeof HistoryEntry>;
 export type DietVariant = z.infer<typeof DietVariant>;
 export type VariantFood = z.infer<typeof VariantFood>;
@@ -554,6 +565,14 @@ db.version(5)
     await tx.table('dietVariants').bulkPut(out.dietVariants);
     await tx.table('dietSegments').bulkPut(out.dietSegments);
     await tx.table('supplementDosages').bulkPut(out.supplementDosages);
+  });
+
+// Schema 6: documents of the history entries (see MIGRATIONS[5]).
+db.version(6)
+  .stores({})
+  .upgrade(async (tx) => {
+    const out = MIGRATIONS[5]({ schemaVersion: 5, tables: { history: await tx.table('history').toArray() } }).tables;
+    await tx.table('history').bulkPut(out.history);
   });
 
 /* ───────────────────────── Interface language ─────────────────────────
@@ -1337,9 +1356,13 @@ export function petSummary(
 }
 
 /** What the history form edits. */
-export type HistoryInput = Pick<HistoryEntry, 'petId' | 'date' | 'endDate' | 'type' | 'title' | 'dosage' | 'description' | 'clinic' | 'relevant'>;
+export type HistoryInput = Pick<HistoryEntry, 'petId' | 'date' | 'endDate' | 'type' | 'title' | 'dosage' | 'description' | 'clinic' | 'relevant' | 'documents'>;
 
-/** Cleans what the form gives: trimmed texts; the end and the dosage only for treatments. */
+/** What was pasted as a link: the address in it, if any (sharing from Drive may add the file's name). */
+export const linkIn = (s: string) => s.match(/https:\/\/\S+/)?.[0] ?? s.trim();
+export const validLink = (s: string) => HistoryDocument.shape.url.safeParse(linkIn(s)).success;
+
+/** Cleans what the form gives: trimmed texts; the end and the dosage only for treatments; no empty documents. */
 export function cleanHistoryInput(i: HistoryInput): HistoryInput {
   const treatment = i.type === 'treatment';
   return {
@@ -1352,6 +1375,7 @@ export function cleanHistoryInput(i: HistoryInput): HistoryInput {
     description: i.description.trim(),
     clinic: i.clinic.trim(),
     relevant: i.relevant,
+    documents: i.documents.map((d) => ({ name: d.name.trim(), url: linkIn(d.url) })).filter((d) => d.url),
   };
 }
 
@@ -1361,6 +1385,8 @@ export function historyErrors(i: HistoryInput, day = today()) {
     title: !i.title.trim(),
     date: !/^\d{4}-\d{2}-\d{2}$/.test(i.date) || i.date > day,
     end: i.type === 'treatment' && !!i.endDate && (!/^\d{4}-\d{2}-\d{2}$/.test(i.endDate) || i.endDate < i.date),
+    // A link that is not one, or a name without its link.
+    documents: i.documents.some((d) => (d.url.trim() ? !validLink(d.url) : !!d.name.trim())),
   };
 }
 
@@ -1864,6 +1890,12 @@ export const MIGRATIONS: Record<number, (f: any) => any> = {
       return { ...rest, takes: [take] };
     });
     return { ...f, schemaVersion: 5, tables };
+  },
+  /** 5 → 6: history entries get an empty list of documents. Timestamps are kept. */
+  5: (f) => {
+    const tables = { ...f.tables };
+    tables.history = (tables.history ?? []).map((h: any) => ({ ...h, documents: [] }));
+    return { ...f, schemaVersion: 6, tables };
   },
 };
 
