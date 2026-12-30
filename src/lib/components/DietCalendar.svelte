@@ -3,7 +3,9 @@
   import { changeLabel, changeTag } from '../dietText';
   import { formatDate } from '../format';
   import { locale, t } from '../i18n/index.svelte';
+  import { diagonalBands } from '../themes';
   import { addDays, OFFERED_DIET_CHANGES, resolveMeals, today, type DietSegment, type DietVariant, type Meal } from '../schema';
+  import { keep, recall } from '../viewMemory';
 
   /**
    * Month view of a pet's diet: each day takes the colour (and short label) of what was eaten,
@@ -27,7 +29,8 @@
   } = $props();
 
   const now = today();
-  let month = $state(now.slice(0, 7)); // YYYY-MM
+  let month = $state(recall<string | null>('month', null) ?? now.slice(0, 7)); // YYYY-MM
+  keep('month', () => (month === now.slice(0, 7) ? null : month));
 
   const addMonths = (ym: string, n: number) => {
     const [y, m] = ym.split('-').map(Number);
@@ -53,24 +56,23 @@
   });
   const byId = $derived(new Map(variants.map((v) => [v.id, v])));
 
-  /** Background of a day: one colour, or bands when its meals differ (in meal order). */
+  /** Background of a day: one colour, or a diagonal band per meal when they differ (from the top left, in meal order). */
   function dayStyle(meals: Meal[]) {
     const slot = (m: Meal) => (m.variantId && colours.has(m.variantId) ? `var(--variant-${colours.get(m.variantId)}-bg)` : 'transparent');
     const fed = meals.filter((m) => m.variantId || m.change);
     if (!fed.length) return null;
     const cs = meals.map(slot);
-    if (cs.every((c) => c === cs[0])) return cs[0];
-    const w = 100 / cs.length;
-    return `linear-gradient(90deg, ${cs.map((c, i) => `${c} ${i * w}% ${(i + 1) * w}%`).join(', ')})`;
+    // border-box: the bands also run under the border instead of starting again there.
+    return cs.every((c) => c === cs[0]) ? cs[0] : `${diagonalBands(cs)} border-box`;
   }
-  /** Ink that reads on the day: the first variant's (bands share the same lightness). */
+  /** Ink that reads on the day: the first variant's (every ink reads on every band; there is a test). */
   const dayInk = (meals: Meal[]) => {
     const m = meals.find((x) => x.variantId && colours.has(x.variantId));
     return m ? `var(--variant-${colours.get(m.variantId!)}-ink)` : null;
   };
   const dayLabel = (meals: Meal[]) => {
     const ls = [...new Set(meals.map((m) => (m.variantId ? labels.get(m.variantId) : m.change === 'other_food' ? '·' : null)).filter(Boolean))];
-    return ls.slice(0, 2).join('/');
+    return ls;
   };
   const dayTag = (meals: Meal[]) => {
     const c = meals.find((m) => m.change)?.change;
@@ -165,6 +167,7 @@
             {@const meals = mo.byDay.get(d) ?? []}
             {@const bg = dayStyle(meals)}
             {@const tag = dayTag(meals)}
+            {@const lbl = dayLabel(meals)}
             <button
               type="button"
               class="day"
@@ -177,7 +180,7 @@
               onclick={() => pick(d)}
             >
               <span class="n">{Number(d.slice(8))}</span>
-              <span class="lbl">{dayLabel(meals)}</span>
+              <span class="lbl">{#each lbl as l, k (k)}{l}{#if k < lbl.length - 1}/<wbr />{/if}{/each}</span>
               {#if tag}<span class="tag">{tag}</span>{/if}
             </button>
           {/each}
@@ -304,11 +307,10 @@
   .lbl {
     font-size: 12px;
     font-weight: 700;
-    line-height: 16px;
+    line-height: 14px;
     min-height: 16px;
     max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
+    text-align: center;
   }
   .tag {
     min-width: 18px;

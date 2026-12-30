@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { clock } from '../lib/clock';
   import { completionsQuery, historyQuery, petQuery, remindersQuery } from '../lib/data';
@@ -6,6 +7,7 @@
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
   import { HISTORY_TYPES, historyTimeline, slotParts, type HistoryType, type TimelineItem } from '../lib/schema';
+  import { keep, recall } from '../lib/viewMemory';
 
   let { id }: { id: string } = $props();
 
@@ -18,11 +20,13 @@
   const all = $derived(loaded ? historyTimeline($entries!, $reminders!, $completions!, id, day) : { timeline: [], current: [] });
 
   // Filters: a type (only the types in use) and "relevant only" (the entries marked as relevant).
-  let type = $state<HistoryType | null>(null);
-  let relevantOnly = $state(false);
+  let type = $state<HistoryType | null>(recall<HistoryType | null>('type', null));
+  let relevantOnly = $state(recall<boolean>('relevant', false));
+  keep('type', () => type);
+  keep('relevant', () => relevantOnly);
   const types = $derived(HISTORY_TYPES.filter((ty) => all.timeline.some((i) => i.type === ty)));
   $effect(() => {
-    if (type && !types.includes(type)) type = null;
+    if (loaded && type && !types.includes(type)) type = null;
   });
   const shown = $derived(
     all.timeline.filter((i) => (!type || i.type === type) && (!relevantOnly || (i.kind === 'entry' && i.entry.relevant))),
@@ -33,7 +37,7 @@
 </script>
 
 <main class="page">
-  <a class="back" href={href.pet(id)}><Icon name="back" size={20} />{$pet?.name ?? t('common.back')}</a>
+  <BackLink href={href.pet(id)}>{$pet?.name ?? t('common.back')}</BackLink>
   <h1>{t('hist.title')}</h1>
 
   <a class="btn summary-btn" href={href.summary(id)}><Icon name="file" size={20} />{t('hist.summary')}</a>

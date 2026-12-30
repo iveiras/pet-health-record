@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { applyImport, describeRecord, hasErrors, prepareImport, undoLastImport, type ImportPreview } from '../lib/backup';
   import { formatDateTime } from '../lib/format';
@@ -75,7 +76,7 @@
 </script>
 
 <main class="page">
-  <a class="back" href={href.settings}><Icon name="back" size={20} />{t('nav.settings')}</a>
+  <BackLink href={href.settings}>{t('nav.settings')}</BackLink>
   <h1>{t('import.title')}</h1>
 
   <input bind:this={input} id="import-file" class="sr-only" type="file" accept=".json,application/json" onchange={onFile} />
@@ -205,16 +206,6 @@
 </main>
 
 <style>
-  .back {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 44px;
-    color: var(--accent);
-    font-weight: 600;
-    text-decoration: none;
-    margin-left: -6px;
-  }
   .intro {
     margin: 0 0 14px;
   }

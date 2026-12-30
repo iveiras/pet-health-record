@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import DietCalendar from '../lib/components/DietCalendar.svelte';
   import DietChangeSheet from '../lib/components/DietChangeSheet.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -13,7 +14,6 @@
     lastSupplementDate,
     lastVariantDate,
     MAX_MEALS,
-    missingPrices,
     nextSupplementDate,
     petVariants,
     resolveMeals,
@@ -29,6 +29,7 @@
     type Meal,
     type SupplementDosage,
   } from '../lib/schema';
+  import { keep, recall } from '../lib/viewMemory';
 
   let { id, view }: { id: string; view: 'diet' | 'calendar' } = $props();
 
@@ -48,7 +49,8 @@
   const dosages = $derived(($diet?.dosages ?? []).filter((d) => supIds.has(d.supplementId)));
 
   /* ─── The day card ─── */
-  let day = $state(day0);
+  let day = $state(recall<string | null>('day', null) ?? day0);
+  keep('day', () => (day === day0 ? null : day));
   const dayMeals = $derived(resolveMeals(segments, perDay, day, day));
   const allSame = $derived(dayMeals.every((m) => m.variantId === dayMeals[0]?.variantId && m.change === dayMeals[0]?.change && m.note === dayMeals[0]?.note));
   const recorded = $derived(dayMeals.some((m) => m.variantId || m.change));
@@ -77,8 +79,7 @@
   /* ─── Cost (last 30 days) ─── */
   const windowMeals = $derived(resolveMeals(segments, perDay, addDays(day0, -29), day0));
   const cost = $derived(totalCost({ meals: windowMeals, variants, foods, mealsPerDay: perDay, supplements, dosages, petId: id, from: addDays(day0, -29), to: day0 }));
-  const missing = $derived(missingPrices(variants, foods, supplements, id));
-  const noMeals = $derived(!windowMeals.some((m) => m.variantId && m.change !== 'other_food'));
+  const noFood = $derived(!windowMeals.some((m) => m.variantId && m.change !== 'other_food'));
   const windowFed = $derived(windowMeals.filter((m) => m.variantId || m.change));
   const shares = $derived(
     variants
@@ -88,6 +89,13 @@
   );
   const money = (c: number) => formatEuros(Math.round(c), locale());
   const cell = (c: Cost | null, k: keyof Cost) => (c ? money(c[k]) : '—');
+  const names = (l: string[]) => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(l);
+  // Rows marked with an asterisk: something in them has no price yet (or the food is not recorded).
+  const costRows = $derived([
+    { key: 'food', label: t('diet.costFood'), cost: cost.food, partial: cost.missing.food.length > 0 || noFood },
+    { key: 'supplements', label: t('diet.costSupplements'), cost: cost.supplements, partial: cost.missing.supplements.length > 0 },
+    { key: 'total', label: t('diet.costTotal'), cost: cost.total, partial: cost.missing.food.length > 0 || cost.missing.supplements.length > 0 || noFood },
+  ]);
 
   /* ─── Change sheet ─── */
   let sheetOpen = $state(false);
@@ -101,6 +109,11 @@
     const next = Math.min(MAX_MEALS, Math.max(1, perDay + n));
     if (next !== perDay) await setMealsPerDay(id, next);
   }
+  // Folded lists of what is no longer given.
+  let showVariants = $state(recall<boolean>('variants', false));
+  let showSupplements = $state(recall<boolean>('supplements', false));
+  keep('variants', () => showVariants);
+  keep('supplements', () => showSupplements);
   const active = $derived(variants.filter((v) => v.active));
   const inactive = $derived(variants.filter((v) => !v.active));
   const activeSups = $derived(supplements.filter((s) => s.active));
@@ -108,7 +121,7 @@
 </script>
 
 <main class="page">
-  <a class="back" href={href.pet(id)}><Icon name="back" size={20} />{$pet?.name ?? ''}</a>
+  <BackLink href={href.pet(id)}>{$pet?.name ?? ''}</BackLink>
   <h1>{t('diet.title')}</h1>
 
   <div class="seg" role="group" aria-label={t('diet.title')}>
@@ -229,7 +242,7 @@
                 <span class="sw big" style:background="var(--variant-{colours.get(v.id)}-bg)" style:color="var(--variant-{colours.get(v.id)}-ink)">{labels.get(v.id)}</span>
                 <span class="what">
                   <span class="name">{v.name}</span>
-                  <span class="sub">{t('diet.gramsDay', { g: formatNumber(v.gramsPerDay, locale()) })} · {c === null ? t('diet.noPrice') : t('diet.perDayCost', { c: money(c) })}</span>
+                  <span class="sub">{t('diet.gramsDay', { g: formatNumber(v.gramsPerDay, locale()) })} · {c.cents === null ? t('diet.noPrice') : c.missing.length ? t('diet.perDayPartial', { c: money(c.cents), list: names(c.missing) }) : t('diet.perDayCost', { c: money(c.cents) })}</span>
                   <span class="sub">{foodsOf(v.id).map((f) => `${f.product} ${formatNumber(f.percent, locale())} %`).join(' · ')}</span>
                   <span class="sub">{last ? t('diet.lastEaten', { date: shortDate(last) }) : t('diet.neverEaten')}</span>
                 </span>
@@ -242,7 +255,7 @@
         <p class="muted">{t('diet.noVariantsYet')}</p>
       {/if}
       {#if inactive.length}
-        <details class="inactive">
+        <details class="inactive" bind:open={showVariants}>
           <summary>{t('diet.inactiveVariants', { n: inactive.length })}</summary>
           <ul class="cards">
             {#each inactive as v (v.id)}
@@ -291,7 +304,7 @@
         <p class="muted">{t('diet.noSupplements')}</p>
       {/if}
       {#if inactiveSups.length}
-        <details class="inactive">
+        <details class="inactive" bind:open={showSupplements}>
           <summary>{t('diet.inactiveSupplements', { n: inactiveSups.length })}</summary>
           <ul class="cards">
             {#each inactiveSups as s (s.id)}
@@ -314,23 +327,25 @@
       <div class="card costs">
         <table>
           <thead>
-            <tr><th scope="col"></th><th scope="col">{t('diet.perMeal')}</th><th scope="col">{t('diet.perDay')}</th><th scope="col">{t('diet.perMonth')}</th></tr>
+            <tr><th scope="col"></th><th scope="col">{t('diet.perDay')}</th><th scope="col">{t('diet.costPerWeek')}</th><th scope="col">{t('diet.perMonth')}</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">{t('diet.costFood')}</th><td>{cell(cost.food, 'perMeal')}</td><td>{cell(cost.food, 'perDay')}</td><td>{cell(cost.food, 'perMonth')}</td></tr>
-            <tr><th scope="row">{t('diet.costSupplements')}</th><td>{cell(cost.supplements, 'perMeal')}</td><td>{cell(cost.supplements, 'perDay')}</td><td>{cell(cost.supplements, 'perMonth')}</td></tr>
-            <tr class="total"><th scope="row">{t('diet.costTotal')}</th><td>{cell(cost.total, 'perMeal')}</td><td>{cell(cost.total, 'perDay')}</td><td>{cell(cost.total, 'perMonth')}</td></tr>
+            {#each costRows as r (r.key)}
+              <tr class:total={r.key === 'total'}><th scope="row">{r.label}{#if r.partial}<span class="star">*</span>{/if}</th><td>{cell(r.cost, 'perDay')}</td><td>{cell(r.cost, 'perWeek')}</td><td>{cell(r.cost, 'perMonth')}</td></tr>
+            {/each}
           </tbody>
         </table>
       </div>
-      {#if missing.length}
-        <div class="warn" role="note">{t('diet.missingPrices', { list: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(missing) })}</div>
+      {#if cost.missing.food.length || cost.missing.supplements.length}
+        <div class="warn" role="note">
+          <p>* {t('diet.missingPrices')}</p>
+          {#if cost.missing.food.length}<p><b>{t('diet.costFood')}:</b> {names(cost.missing.food)}.</p>{/if}
+          {#if cost.missing.supplements.length}<p><b>{t('diet.costSupplements')}:</b> {names(cost.missing.supplements)}.</p>{/if}
+          <p>{t('diet.missingHint')}</p>
+        </div>
       {/if}
-      {#if noMeals && variants.length}
-        <p class="note">{t('diet.costNeedsCalendar')}</p>
-      {:else}
-        <p class="note">{t('diet.costHint')}</p>
-      {/if}
+      {#if noFood}<div class="warn" role="note"><p>* {t('diet.costNeedsCalendar')}</p></div>{/if}
+      <p class="note">{t('diet.costHint')}</p>
 
       <div class="form-actions">
         <a class="btn primary" href={href.variantNew(id)}><Icon name="plus" size={18} />{t('diet.newVariant')}</a>
@@ -599,5 +614,15 @@
     border-radius: 12px;
     padding: 10px 12px;
     font-size: 13px;
+  }
+  .warn p {
+    margin: 0;
+  }
+  .warn p + p {
+    margin-top: 4px;
+  }
+  .star {
+    color: var(--warning);
+    font-weight: 700;
   }
 </style>

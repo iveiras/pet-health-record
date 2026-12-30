@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
   import { petQuery, weightsQuery } from '../lib/data';
@@ -6,6 +7,7 @@
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
   import { addDays, today } from '../lib/schema';
+  import { keep, recall } from '../lib/viewMemory';
 
   let { id }: { id: string } = $props();
 
@@ -13,7 +15,8 @@
   const weights = $derived(weightsQuery(id));
 
   type Range = '6m' | '1y' | 'all';
-  let range = $state<Range>('1y');
+  let range = $state<Range>(recall<Range>('range', '1y'));
+  keep('range', () => range);
   const RANGES: { id: Range; label: 'weight.range6m' | 'weight.range1y' | 'weight.rangeAll'; days: number | null }[] = [
     { id: '6m', label: 'weight.range6m', days: 183 },
     { id: '1y', label: 'weight.range1y', days: 365 },
@@ -46,7 +49,7 @@
 </script>
 
 <main class="page">
-  <a class="back" href={href.pet(id)}><Icon name="back" size={20} />{$pet?.name ?? t('common.back')}</a>
+  <BackLink href={href.pet(id)}>{$pet?.name ?? t('common.back')}</BackLink>
   <h1>{t('weight.title')}</h1>
 
   <div class="seg" role="group" aria-label={t('weight.title')}>

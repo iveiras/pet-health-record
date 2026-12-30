@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
@@ -87,7 +88,7 @@
 
 <main class="page">
   <div class="topbar">
-    <a class="back" href={href.home}><Icon name="back" size={20} />{t('nav.home')}</a>
+    <BackLink href={href.home}>{t('nav.home')}</BackLink>
     {#if $pet}
       <a class="btn small" href={href.petEdit(id)}><Icon name="edit" size={18} />{t('common.edit')}</a>
     {/if}
