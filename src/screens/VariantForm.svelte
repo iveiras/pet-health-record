@@ -80,12 +80,14 @@
   const ok = $derived(!errors.name && !errors.grams && !errors.foods && !errors.mix);
 
   /* ─── Cost preview ─── */
-  const preview = $derived.by(() => {
+  const previewCost = $derived.by(() => {
     if (!ok) return null;
     const v = { id: 'x', gramsPerDay: gramsN!, petId: id, name, active: true, createdAt: '', updatedAt: '', deletedAt: null };
     const fs = parsed.map((p, i) => ({ id: String(i), variantId: 'x', product: p.r.product, percent: p.percent!, packageSizeG: p.size, packagePrice: p.price, createdAt: '', updatedAt: '', deletedAt: null }));
     return variantDayCost(v, fs);
   });
+  const preview = $derived(previewCost?.cents ?? null);
+  const previewMissing = $derived(new Intl.ListFormat(locale(), { type: 'conjunction' }).format(previewCost?.missing ?? []));
   const perDay = $derived($pet?.mealsPerDay ?? 2);
 
   /* ─── Other variants of the pet with other grams (to apply the same amount to all) ─── */
@@ -220,7 +222,7 @@
       <div class="list cost">
         <div class="row">
           <span class="label">{t('variant.costPerDay')}</span>
-          <span class="value">{preview === null ? t('diet.noPrice') : `${formatEuros(Math.round(preview), locale())} · ${t('variant.perMealCost', { c: formatEuros(Math.round(preview / perDay), locale()) })}`}</span>
+          <span class="value">{preview === null ? t('diet.noPrice') : previewMissing.length ? t('diet.perDayPartial', { c: formatEuros(Math.round(preview), locale()), list: previewMissing }) : t('diet.perDayCost', { c: formatEuros(Math.round(preview), locale()) })}</span>
         </div>
       </div>
 

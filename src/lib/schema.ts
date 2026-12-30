@@ -1445,37 +1445,53 @@ export function variantLabels(variants: DietVariant[]): Map<string, string> {
   return out;
 }
 
-/** Cost of one day of the variant in cents (unrounded); null while a food lacks its price or package size. */
-export function variantDayCost(v: DietVariant, foods: VariantFood[]): number | null {
-  const fs = foods.filter((f) => f.variantId === v.id && !f.deletedAt);
-  if (!fs.length) return null;
-  let sum = 0;
-  for (const f of fs) {
-    if (f.packagePrice === null || !f.packageSizeG) return null;
-    sum += v.gramsPerDay * (f.percent / 100) * (f.packagePrice / f.packageSizeG);
+/**
+ * A cost worked out with the prices known so far, in cents (unrounded; null when none is known),
+ * and the products left out because their price or package size is missing.
+ */
+export type PartialCost = { cents: number | null; missing: string[] };
+
+/** Product names without repeats (ignoring case), in order. */
+function uniqueNames(names: string[]) {
+  const seen = new Map<string, string>();
+  for (const n of names.map((x) => x.trim())) if (!seen.has(n.toLocaleLowerCase())) seen.set(n.toLocaleLowerCase(), n);
+  return [...seen.values()];
+}
+
+/** Cost of one day of the variant: the foods of its mix with a known price. */
+export function variantDayCost(v: DietVariant, foods: VariantFood[]): PartialCost {
+  let cents: number | null = null;
+  const missing: string[] = [];
+  for (const f of foods) {
+    if (f.variantId !== v.id || f.deletedAt) continue;
+    if (f.packagePrice === null || !f.packageSizeG) missing.push(f.product);
+    else cents = (cents ?? 0) + v.gramsPerDay * (f.percent / 100) * (f.packagePrice / f.packageSizeG);
   }
-  return sum;
+  return { cents, missing: uniqueNames(missing) };
 }
 
 export const DAYS_PER_MONTH = 30.4375;
-export type Cost = { perMeal: number; perDay: number; perMonth: number };
-const fromDaily = (perDay: number, mealsPerDay: number): Cost => ({ perMeal: perDay / mealsPerDay, perDay, perMonth: perDay * DAYS_PER_MONTH });
+export type Cost = { perDay: number; perWeek: number; perMonth: number };
+const fromDaily = (perDay: number): Cost => ({ perDay, perWeek: perDay * 7, perMonth: perDay * DAYS_PER_MONTH });
 
 /** Meals that count for the food cost and the amount: with a variant, and not "other food". */
 const fedMeals = (meals: Meal[]) => meals.filter((m) => m.variantId && m.change !== 'other_food');
 
-/** Average FOOD cost of the resolved meals: null when none is recorded or a price is missing. */
-export function foodCost(meals: Meal[], variants: DietVariant[], foods: VariantFood[], perDay: number): Cost | null {
-  const byId = new Map(variants.map((v) => [v.id, v]));
-  const valid = fedMeals(meals).filter((m) => byId.has(m.variantId!));
-  if (!valid.length) return null;
-  let sum = 0;
-  for (const m of valid) {
-    const c = variantDayCost(byId.get(m.variantId!)!, foods);
-    if (c === null) return null;
-    sum += c;
-  }
-  return fromDaily(sum / valid.length, perDay);
+/**
+ * Average FOOD cost of the resolved meals (null when none is recorded or no price is known).
+ * Variants are alternatives, so one without its price is left out of the average instead of
+ * counting as free: the average is that of the meals whose variant has every price or, while
+ * there is none, that of the foods with a price in the others.
+ */
+export function foodCost(meals: Meal[], variants: DietVariant[], foods: VariantFood[]): { cost: Cost | null; missing: string[] } {
+  const eaten = new Map<string, number>();
+  for (const m of fedMeals(meals)) eaten.set(m.variantId!, (eaten.get(m.variantId!) ?? 0) + 1);
+  const all = variants.filter((v) => eaten.has(v.id)).map((v) => ({ ...variantDayCost(v, foods), n: eaten.get(v.id)! }));
+  const known = all.filter((c) => c.cents !== null);
+  const full = known.filter((c) => !c.missing.length);
+  const used = full.length ? full : known;
+  const n = used.reduce((s, c) => s + c.n, 0);
+  return { cost: n ? fromDaily(used.reduce((s, c) => s + c.cents! * c.n, 0) / n) : null, missing: uniqueNames(all.flatMap((c) => c.missing)) };
 }
 
 /** Grams of food on a day: each meal takes its share of its variant's daily amount. */
@@ -1506,61 +1522,51 @@ export const weeklyAmount = (takes: SupplementTake[], perDay: number) =>
 /** Cost of one unit of the supplement in cents; null while its price or package size is missing. */
 export const unitCost = (s: Supplement) => (s.packagePrice === null || !s.unitsPerPackage ? null : s.packagePrice / s.unitsPerPackage);
 
-/** Supplement cost of a pet on a day (dosages in force that day); null when a price is missing. */
-export function supplementsDailyCost(sups: Supplement[], dosages: SupplementDosage[], petId: string, day: string, perDay: number): number | null {
-  const byId = new Map(sups.filter((s) => !s.deletedAt && s.petId === petId).map((s) => [s.id, s]));
-  let sum = 0;
-  for (const d of dosages) {
-    const s = byId.get(d.supplementId);
-    const amount = s ? dosageAmountOn(d, day, perDay) : 0;
+/** Cost of the supplements a pet is given on a day; null cents when none with a known price is given. */
+export function supplementsDailyCost(sups: Supplement[], dosages: SupplementDosage[], petId: string, day: string, perDay: number): PartialCost {
+  let cents: number | null = null;
+  const missing: string[] = [];
+  for (const s of sups) {
+    if (s.deletedAt || s.petId !== petId) continue;
+    const amount = dosages.reduce((sum, d) => sum + (d.supplementId === s.id ? dosageAmountOn(d, day, perDay) : 0), 0);
     if (!amount) continue;
-    const u = unitCost(s!);
-    if (u === null) return null;
-    sum += amount * u;
+    const u = unitCost(s);
+    if (u === null) missing.push(s.product);
+    else cents = (cents ?? 0) + amount * u;
   }
-  return sum;
+  return { cents, missing: uniqueNames(missing) };
 }
 
-export type DietCost = { food: Cost | null; supplements: Cost | null; total: Cost | null };
+/** Parts are null when nothing in them has a known price; `missing`: what each part leaves out. */
+export type DietCost = { food: Cost | null; supplements: Cost | null; total: Cost | null; missing: { food: string[]; supplements: string[] } };
 
 /**
- * Average food + supplements cost in [from, to] (null parts: nothing recorded or a price missing).
+ * Average food + supplements cost in [from, to], with the prices known so far.
  * Supplements are averaged from the first day any of them was given, so a new pet's cost is not diluted.
  */
 export function totalCost(a: {
   meals: Meal[]; variants: DietVariant[]; foods: VariantFood[]; mealsPerDay: number;
   supplements: Supplement[]; dosages: SupplementDosage[]; petId: string; from: string; to: string;
 }): DietCost {
-  const food = foodCost(a.meals, a.variants, a.foods, a.mealsPerDay);
+  const food = foodCost(a.meals, a.variants, a.foods);
   const mine = new Set(a.supplements.filter((s) => !s.deletedAt && s.petId === a.petId).map((s) => s.id));
   const starts = a.dosages.filter((d) => !d.deletedAt && mine.has(d.supplementId)).map((d) => d.fromDate).sort();
   const from = starts.length && starts[0] > a.from ? starts[0] : a.from;
-  let supplements: Cost | null = fromDaily(0, a.mealsPerDay);
-  if (from <= a.to) {
-    let sum = 0, days = 0;
-    for (let d = from; d <= a.to; d = addDays(d, 1), days++) {
-      const c = supplementsDailyCost(a.supplements, a.dosages, a.petId, d, a.mealsPerDay);
-      if (c === null) {
-        supplements = null;
-        break;
-      }
-      sum += c;
-    }
-    if (supplements) supplements = fromDaily(days ? sum / days : 0, a.mealsPerDay);
+  let sum = 0;
+  let days = 0;
+  let known = false;
+  const left = new Set<string>(); // products given without a known price
+  for (let d = from; d <= a.to; d = addDays(d, 1), days++) {
+    const c = supplementsDailyCost(a.supplements, a.dosages, a.petId, d, a.mealsPerDay);
+    if (c.cents !== null) known = true;
+    sum += c.cents ?? 0;
+    c.missing.forEach((m) => left.add(m));
   }
-  const total = food && supplements ? fromDaily(food.perDay + supplements.perDay, a.mealsPerDay) : null;
-  return { food, supplements, total };
-}
-
-/** Products still without price or package size, among a pet's active variants and supplements. */
-export function missingPrices(variants: DietVariant[], foods: VariantFood[], supplements: Supplement[], petId: string): string[] {
-  const live = new Set(variants.filter((v) => !v.deletedAt && v.active && v.petId === petId).map((v) => v.id));
-  const names = [
-    ...foods.filter((f) => !f.deletedAt && live.has(f.variantId) && (f.packagePrice === null || !f.packageSizeG)).map((f) => f.product.trim()),
-    ...supplements.filter((s) => !s.deletedAt && s.active && s.petId === petId && unitCost(s) === null).map((s) => s.product.trim()),
-  ];
-  const seen = new Set<string>();
-  return names.filter((n) => !seen.has(n.toLocaleLowerCase()) && seen.add(n.toLocaleLowerCase()));
+  const missing = { food: food.missing, supplements: uniqueNames(a.supplements.map((s) => s.product).filter((p) => left.has(p.trim()))) };
+  // Nothing given costs nothing; something given without any price is not known.
+  const supplements = known || !left.size ? fromDaily(days ? sum / days : 0) : null;
+  const total = food.cost || known ? fromDaily((food.cost?.perDay ?? 0) + (supplements?.perDay ?? 0)) : null;
+  return { food: food.cost, supplements, total, missing };
 }
 
 /** Latest date (<= today) on which each variant was eaten. */

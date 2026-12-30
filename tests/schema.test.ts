@@ -75,12 +75,35 @@ describe('diet', () => {
   it('knows the last date of each variant', () => {
     expect(S.lastVariantDate(meals, '2026-12-08').get(vB.id)).toBe('2026-12-04');
   });
-  it('costs a day of each variant from its daily grams, unknown while a price is missing', () => {
+  it('costs a day of each variant from its daily grams, with the prices known', () => {
     // 300 g a day: 70 % at 0.45 c/g + 30 % at 0.525 c/g.
-    expect(S.variantDayCost(vA, foods)).toBeCloseTo(300 * 0.7 * 0.45 + 300 * 0.3 * 0.525);
-    expect(S.variantDayCost(vA, [food(vA, 100, null, 1000)])).toBeNull();
-    expect(S.foodCost(meals, [vA, vB], foods, 2)!.perMeal).toBeCloseTo(S.foodCost(meals, [vA, vB], foods, 2)!.perDay / 2);
-    expect(S.foodCost([], [vA], foods, 2)).toBeNull();
+    expect(S.variantDayCost(vA, foods).cents).toBeCloseTo(300 * 0.7 * 0.45 + 300 * 0.3 * 0.525);
+    expect(S.variantDayCost(vA, foods).missing).toEqual([]);
+    expect(S.variantDayCost(vA, [food(vA, 100, null, 1000)])).toEqual({ cents: null, missing: ['x'] });
+    // Half of the mix without its package size: the other half is still counted.
+    const half = S.variantDayCost(vA, [food(vA, 50, 100, 100), { ...food(vA, 50, 200, null), product: 'Sobre' }]);
+    expect(half).toEqual({ cents: 150, missing: ['Sobre'] });
+  });
+  it('averages the food per day, week and month', () => {
+    const { cost, missing } = S.foodCost(meals, [vA, vB], foods);
+    const [a, b] = [vA, vB].map((v) => S.variantDayCost(v, foods).cents!);
+    expect(cost!.perDay).toBeCloseTo((a * 12 + b * 4) / 16);
+    expect(cost!.perWeek).toBeCloseTo(cost!.perDay * 7);
+    expect(cost!.perMonth).toBeCloseTo(cost!.perDay * S.DAYS_PER_MONTH);
+    expect(missing).toEqual([]);
+    expect(S.foodCost([], [vA], foods)).toEqual({ cost: null, missing: [] });
+  });
+  it('leaves a variant without its price out of the food average, instead of counting it as free', () => {
+    const noB = [...foods.slice(0, 2), { ...food(vB, 100, null, 12000), product: 'Pavo' }];
+    const r = S.foodCost(meals, [vA, vB], noB);
+    expect(r.cost!.perDay).toBeCloseTo(S.variantDayCost(vA, foods).cents!);
+    expect(r.missing).toEqual(['Pavo']);
+    // A variant with only part of its mix priced counts only while none is complete.
+    const partA = [food(vA, 50, 100, 100), { ...food(vA, 50, null, null), product: 'Sobre' }];
+    expect(S.foodCost(meals, [vA, vB], [...partA, food(vB, 100, 100, 100)]).cost!.perDay).toBeCloseTo(300);
+    expect(S.foodCost(meals, [vA, vB], [...partA, noB[2]])).toMatchObject({ cost: { perDay: 150 }, missing: ['Sobre', 'Pavo'] });
+    // Only what was eaten in the period is missing.
+    expect(S.foodCost(meals.slice(0, 2), [vA, vB], noB).missing).toEqual([]);
   });
   it('gives short labels that tell flavours apart', () => {
     const names = ['Nutricione pollo', 'Nutricione toro y conejo', 'Nutricione pavo y boquerón', 'Nutricione ternera y pollo', 'Nutricione pavo y codorniz'];
@@ -98,11 +121,23 @@ describe('diet', () => {
     const total = S.totalCost({ meals, variants: [vA, vB], foods, mealsPerDay: 2, supplements: [sup], dosages: [closed!, created], petId: pet.id, from: '2026-12-01', to: '2026-12-08' });
     expect(total.supplements!.perDay).toBe(12);
     expect(total.total!.perDay).toBeCloseTo(total.food!.perDay + 12);
-    // No price yet: the supplements part (and the total) is unknown, the food is not.
+    expect(total.missing).toEqual({ food: [], supplements: [] });
+    // One without price: the total goes on with the rest and says what it leaves out.
     const noPrice = { ...sup, packagePrice: null };
     const t2 = S.totalCost({ meals, variants: [vA, vB], foods, mealsPerDay: 2, supplements: [noPrice], dosages: [created], petId: pet.id, from: '2026-12-01', to: '2026-12-08' });
-    expect([t2.supplements, t2.total, t2.food === null]).toEqual([null, null, false]);
-    expect(S.missingPrices([vA], [food(vA, 100, null, 1000)], [noPrice], pet.id)).toEqual(['x', 'Omega 3']);
+    expect(t2.supplements).toBeNull();
+    expect(t2.total).toEqual(t2.food);
+    expect(t2.missing).toEqual({ food: [], supplements: ['Omega 3'] });
+    const malt = supplement('Malta', 'cm', 50, 500);
+    const maltDays = dosage(malt, '2026-12-01', [{ dose: 1, meal: 'any', days: { unit: 'days', every: 2 } }]);
+    const args = { variants: [vA, vB], foods, mealsPerDay: 2, supplements: [noPrice, malt], dosages: [created, maltDays], petId: pet.id, from: '2026-12-01', to: '2026-12-08' };
+    const t3 = S.totalCost({ ...args, meals });
+    expect(t3.supplements!.perDay).toBe(5); // 10 c every 2 days
+    expect(t3.total!.perDay).toBeCloseTo(t3.food!.perDay + 5);
+    expect(t3.missing.supplements).toEqual(['Omega 3']);
+    // Nothing recorded in the calendar: the supplements alone. Nothing at all: no total.
+    expect(S.totalCost({ ...args, meals: [] })).toMatchObject({ food: null, total: { perDay: 5 } });
+    expect(S.totalCost({ ...args, meals: [], supplements: [], dosages: [] })).toMatchObject({ food: null, supplements: { perDay: 0 }, total: null });
   });
   it('replaces a dosage changed on the day it started', () => {
     const sup = supplement('Malta', 'cm', null, null);
@@ -152,9 +187,11 @@ describe('supplement takes', () => {
   });
   it('costs a day from the amount given that day', () => {
     // Friday: 2 capsules at 20 c each.
-    expect(S.supplementsDailyCost([omega], ds, pet.id, '2026-12-25', 2)).toBe(40);
-    expect(S.supplementsDailyCost([omega], ds, pet.id, '2026-12-26', 2)).toBe(20);
-    expect(S.supplementsDailyCost(sups, ds, pet.id, '2026-12-25', 2)).toBeNull();
+    expect(S.supplementsDailyCost([omega], ds, pet.id, '2026-12-25', 2)).toEqual({ cents: 40, missing: [] });
+    expect(S.supplementsDailyCost([omega], ds, pet.id, '2026-12-26', 2)).toEqual({ cents: 20, missing: [] });
+    expect(S.supplementsDailyCost(sups, ds, pet.id, '2026-12-25', 2)).toEqual({ cents: 40, missing: ['Caldo de huesos', 'Malta'] });
+    // Every 2 days: on the other days there is no malt to miss.
+    expect(S.supplementsDailyCost([malt], ds, pet.id, '2026-12-26', 2)).toEqual({ cents: null, missing: [] });
   });
 });
 
