@@ -116,6 +116,18 @@ export const VARIANT_COLOURS: Record<Mode, VariantColour[]> = {
   ],
 };
 
+/**
+ * Diagonal bands of the same area, one per colour, from the top left corner: two halves, three
+ * thirds… The half pixel on each side of an edge keeps it smooth.
+ */
+export function diagonalBands(colours: string[]): string {
+  // Share of the corner-to-corner axis that leaves a share `f` of the area behind it.
+  const at = (f: number) => 100 * (f <= 0.5 ? Math.sqrt(f / 2) : 1 - Math.sqrt((1 - f) / 2));
+  const edge = (i: number, px: number) => `calc(${at(i / colours.length).toFixed(1)}% ${px < 0 ? '-' : '+'} 0.5px)`;
+  const stops = colours.map((c, i) => [c, i ? edge(i, 1) : '0%', i < colours.length - 1 ? edge(i + 1, -1) : '100%'].join(' '));
+  return `linear-gradient(to bottom right, ${stops.join(', ')})`;
+}
+
 /** Per-pet palette (chosen per pet, not tied to species): page background, avatar background and accent. */
 export type PetPalette = { bg: string; soft: string; accent: string };
 

@@ -70,6 +70,11 @@ describe('pet in context', () => {
     setContextPet(OTHER);
     followRoute(r(href.pet(ID)));
     expect(contextPet()).toBe(ID);
+    for (const h of [href.history, href.summary, href.diet, href.dietCalendar, href.variantNew, href.supplementNew]) {
+      setContextPet(OTHER);
+      followRoute(r(h(ID)));
+      expect(contextPet(), h(ID)).toBe(ID);
+    }
   });
 });
 

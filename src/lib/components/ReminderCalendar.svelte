@@ -7,6 +7,7 @@
   import { typeLabel } from '../reminderText';
   import { href } from '../router.svelte';
   import { addDays, cardRemaining, doseTimes, occurrences, today, type Pet, type ReminderCard } from '../schema';
+  import { keep, recall } from '../viewMemory';
 
   /**
    * Month view: a coloured dot per pet on each reminder date, including the expected repeats.
@@ -17,8 +18,11 @@
   const typeNames = reminderTypeNamesQuery();
   const counts = completionCountsQuery();
   const now = today();
-  let month = $state(now.slice(0, 7)); // YYYY-MM
-  let selected = $state(now);
+  // Kept only when moved away from today, so that reopening the app another day shows the new today.
+  let month = $state(recall<string | null>('month', null) ?? now.slice(0, 7)); // YYYY-MM
+  let selected = $state(recall<string | null>('selected', null) ?? now);
+  keep('month', () => (month === now.slice(0, 7) ? null : month));
+  keep('selected', () => (selected === now ? null : selected));
 
   const addMonths = (ym: string, n: number) => {
     const [y, m] = ym.split('-').map(Number);

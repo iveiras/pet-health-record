@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import DietCalendar from '../lib/components/DietCalendar.svelte';
   import DietChangeSheet from '../lib/components/DietChangeSheet.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -29,6 +30,7 @@
     type Meal,
     type SupplementDosage,
   } from '../lib/schema';
+  import { keep, recall } from '../lib/viewMemory';
 
   let { id, view }: { id: string; view: 'diet' | 'calendar' } = $props();
 
@@ -48,7 +50,8 @@
   const dosages = $derived(($diet?.dosages ?? []).filter((d) => supIds.has(d.supplementId)));
 
   /* ─── The day card ─── */
-  let day = $state(day0);
+  let day = $state(recall<string | null>('day', null) ?? day0);
+  keep('day', () => (day === day0 ? null : day));
   const dayMeals = $derived(resolveMeals(segments, perDay, day, day));
   const allSame = $derived(dayMeals.every((m) => m.variantId === dayMeals[0]?.variantId && m.change === dayMeals[0]?.change && m.note === dayMeals[0]?.note));
   const recorded = $derived(dayMeals.some((m) => m.variantId || m.change));
@@ -101,6 +104,11 @@
     const next = Math.min(MAX_MEALS, Math.max(1, perDay + n));
     if (next !== perDay) await setMealsPerDay(id, next);
   }
+  // Folded lists of what is no longer given.
+  let showVariants = $state(recall<boolean>('variants', false));
+  let showSupplements = $state(recall<boolean>('supplements', false));
+  keep('variants', () => showVariants);
+  keep('supplements', () => showSupplements);
   const active = $derived(variants.filter((v) => v.active));
   const inactive = $derived(variants.filter((v) => !v.active));
   const activeSups = $derived(supplements.filter((s) => s.active));
@@ -108,7 +116,7 @@
 </script>
 
 <main class="page">
-  <a class="back" href={href.pet(id)}><Icon name="back" size={20} />{$pet?.name ?? ''}</a>
+  <BackLink href={href.pet(id)}>{$pet?.name ?? ''}</BackLink>
   <h1>{t('diet.title')}</h1>
 
   <div class="seg" role="group" aria-label={t('diet.title')}>
@@ -242,7 +250,7 @@
         <p class="muted">{t('diet.noVariantsYet')}</p>
       {/if}
       {#if inactive.length}
-        <details class="inactive">
+        <details class="inactive" bind:open={showVariants}>
           <summary>{t('diet.inactiveVariants', { n: inactive.length })}</summary>
           <ul class="cards">
             {#each inactive as v (v.id)}
@@ -291,7 +299,7 @@
         <p class="muted">{t('diet.noSupplements')}</p>
       {/if}
       {#if inactiveSups.length}
-        <details class="inactive">
+        <details class="inactive" bind:open={showSupplements}>
           <summary>{t('diet.inactiveSupplements', { n: inactiveSups.length })}</summary>
           <ul class="cards">
             {#each inactiveSups as s (s.id)}

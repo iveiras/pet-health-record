@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { clock } from '../lib/clock';
   import { allWeightsQuery, completionsQuery, historyQuery, petQuery, problemsQuery, reminderTypeNamesQuery, remindersQuery } from '../lib/data';
@@ -18,6 +19,7 @@
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
   import { petSummary, slotParts } from '../lib/schema';
+  import { keep, recall } from '../lib/viewMemory';
 
   let { id }: { id: string } = $props();
 
@@ -36,7 +38,8 @@
       : null,
   );
 
-  let extended = $state(false);
+  let extended = $state(recall<boolean>('extended', false));
+  keep('extended', () => extended);
   const fmt = (d: string) => formatDate(d, locale());
   const none = $derived(t('common.none'));
 
@@ -77,7 +80,7 @@
 </script>
 
 <main class="page">
-  <a class="back no-print" href={href.history(id)}><Icon name="back" size={20} />{t('hist.title')}</a>
+  <BackLink href={href.history(id)} noPrint>{t('hist.title')}</BackLink>
   <div class="eyebrow no-print">{$pet?.name ?? ''}</div>
   <h1 class="no-print">{t('sum.title')}</h1>
   <!-- On paper: a heading that says whose summary it is and when it was made. -->

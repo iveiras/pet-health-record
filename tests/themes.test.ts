@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, VARIANT_COLOURS, type AppTokens } from '../src/lib/themes';
+import { APP, diagonalBands, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, VARIANT_COLOURS, type AppTokens } from '../src/lib/themes';
 import { VARIANT_COLOURS as SLOTS } from '../src/lib/schema';
 import { PREDEFINED_PETS } from '../src/lib/schema';
 
@@ -58,6 +58,20 @@ describe('diet variant colours', () => {
         expect(contrast(c.ink, c.bg), `${mode} ${i}: label`).toBeGreaterThanOrEqual(TEXT);
         expect(contrast(c.bg, APP[mode].surface), `${mode} ${i}: against the card`).toBeGreaterThanOrEqual(1.2);
       }
+    });
+});
+
+describe('days with different meals in the diet calendar', () => {
+  it('are split along the diagonal, one band of the same area per meal', () => {
+    expect(diagonalBands(['a', 'b'])).toBe('linear-gradient(to bottom right, a 0% calc(50.0% - 0.5px), b calc(50.0% + 0.5px) 100%)');
+    expect(diagonalBands(['a', 'b', 'c'])).toBe(
+      'linear-gradient(to bottom right, a 0% calc(40.8% - 0.5px), b calc(40.8% + 0.5px) calc(59.2% - 0.5px), c calc(59.2% + 0.5px) 100%)',
+    );
+  });
+  for (const mode of MODES)
+    it(`keep the text readable on every band, ${mode}`, () => {
+      for (const ink of VARIANT_COLOURS[mode].map((c) => c.ink))
+        for (const bg of [...VARIANT_COLOURS[mode].map((c) => c.bg), APP[mode].surface]) expect(contrast(ink, bg), `${ink} on ${bg}`).toBeGreaterThanOrEqual(TEXT);
     });
 });
 

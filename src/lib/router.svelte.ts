@@ -2,6 +2,8 @@
  * Minimal hash router (#/path). Hash routes work on GitHub Pages and inside the
  * future APK without server configuration.
  */
+import { entering, leaving, loadPlaces } from './viewMemory';
+
 export type Route =
   | { name: 'home' }
   | { name: 'pet'; id: string }
@@ -206,14 +208,93 @@ export const currentRoute = () => state.route;
 
 let inAppNavigations = 0;
 
+/* ─── Going back to where each screen was left (see viewMemory.ts) ─── */
+
+const hashNow = () => location.hash || '#/';
+let shown = '';
+/** Set by the app's own "back" links, which open the parent as a new history entry. */
+let returning = false;
+/** Scroll position still being restored (the screen may be loading), and how to stop. */
+let pending: { y: number; stop: () => void } | null = null;
+
+/**
+ * History entries are marked when first shown, so a marked one means going back (or forward) to it
+ * with the phone's button or gesture, or the app being reloaded on it.
+ */
+const seen = () => !!history.state?.seen;
+const markSeen = () => history.replaceState({ ...history.state, seen: true }, '');
+
+if (typeof window !== 'undefined') {
+  // Before any screen is created, so that they can recall their view state after a reload.
+  shown = hashNow();
+  loadPlaces();
+  entering(shown, seen());
+}
+
+/** The next navigation, to `to`, is a way back: open it where it was left. */
+export const goingBack = (to: string) => {
+  returning = to !== hashNow();
+};
+
+/** Scrolls to `y` as soon as the screen is tall enough, and holds it while its data finishes loading. */
+function restoreScroll(y: number) {
+  pending?.stop();
+  window.scrollTo(0, y);
+  if (!y) return;
+  const HOLD = 300; // ms without changes in height once it is there
+  const LIMIT = 3000;
+  const touch = ['pointerdown', 'touchstart', 'wheel', 'keydown'] as const;
+  const start = performance.now();
+  let height = -1;
+  let steadySince = start;
+  let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    for (const e of touch) window.removeEventListener(e, stop, true);
+    pending = null;
+  };
+  const step = (at: number) => {
+    window.scrollTo(0, y);
+    const h = document.documentElement.scrollHeight;
+    if (h !== height || Math.abs(window.scrollY - y) > 1) {
+      height = h;
+      steadySince = at;
+    }
+    if (at - steadySince > HOLD || at - start > LIMIT) stop();
+    else frame = requestAnimationFrame(step);
+  };
+  pending = { y, stop };
+  for (const e of touch) window.addEventListener(e, stop, { capture: true, passive: true });
+  frame = requestAnimationFrame(step);
+}
+
 export function startRouter() {
+  const save = () => leaving(pending?.y ?? window.scrollY);
   const update = () => {
     inAppNavigations++;
+    const to = hashNow();
+    if (to === shown) return;
+    save();
+    const y = entering(to, returning || seen());
+    returning = false;
+    shown = to;
+    markSeen();
     state.route = parse(location.hash);
-    window.scrollTo(0, 0);
+    restoreScroll(y);
   };
+  // The phone may drop the app while it is in the background and reload it later.
+  const onHide = () => document.visibilityState === 'hidden' && save();
+  history.scrollRestoration = 'manual';
   window.addEventListener('hashchange', update);
-  return () => window.removeEventListener('hashchange', update);
+  window.addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', onHide);
+  restoreScroll(entering(shown, seen()));
+  markSeen();
+  return () => {
+    window.removeEventListener('hashchange', update);
+    window.removeEventListener('pagehide', save);
+    document.removeEventListener('visibilitychange', onHide);
+  };
 }
 
 export const go = (to: string) => {
@@ -238,6 +319,9 @@ export const switchTo = (to: string) => {
  */
 export const back = (fallback: string) => {
   if (inAppNavigations > 0) history.back();
-  else location.replace(fallback);
+  else {
+    goingBack(fallback);
+    location.replace(fallback);
+  }
 };
 

@@ -6,11 +6,12 @@
   import { petsQuery, reminderTypeNamesQuery, remindersQuery } from '../lib/data';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { MessageKey } from '../lib/i18n/es';
-  import { contextPet } from '../lib/petContext.svelte';
+  import { contextPet, setContextPet } from '../lib/petContext.svelte';
   import { typeLabel } from '../lib/reminderText';
   import { href, replaceTo } from '../lib/router.svelte';
   import { clock } from '../lib/clock';
   import { dueInfo, dueTime, reminderCards, reminderTypeKey, type ReminderCard } from '../lib/schema';
+  import { keep, recall } from '../lib/viewMemory';
 
   let { view }: { view: 'list' | 'calendar' } = $props();
 
@@ -21,14 +22,18 @@
   const all = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)));
 
   // Filters: the pet from the centre button, and a type chip (only the types in use).
-  let typeKey = $state<string | null>(null);
+  let typeKey = $state<string | null>(recall<string | null>('type', null));
+  keep('type', () => typeKey);
+  // Going back finds the list filtered as it was, whatever pet was visited in between.
+  setContextPet(recall('pet', contextPet()));
+  keep('pet', contextPet);
   const types = $derived.by(() => {
     const seen = new Map<string, string>();
     for (const c of all) seen.set(reminderTypeKey(c), typeLabel(c, t, $typeNames ?? new Map()));
     return [...seen].sort((a, b) => a[1].localeCompare(b[1], locale()));
   });
   $effect(() => {
-    if (typeKey && !types.some(([k]) => k === typeKey)) typeKey = null;
+    if ($reminders && $pets && typeKey && !types.some(([k]) => k === typeKey)) typeKey = null;
   });
   const shown = $derived(
     all.filter((c) => (!contextPet() || c.petIds.includes(contextPet()!)) && (!typeKey || reminderTypeKey(c) === typeKey)),
