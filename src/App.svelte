@@ -10,6 +10,7 @@
   import BodyMarkForm from './screens/BodyMarkForm.svelte';
   import BodyMarkNoteForm from './screens/BodyMarkNoteForm.svelte';
   import Diet from './screens/Diet.svelte';
+  import DriveTest from './screens/DriveTest.svelte';
   import EventForm from './screens/EventForm.svelte';
   import Health from './screens/Health.svelte';
   import HealthLogDetail from './screens/HealthLogDetail.svelte';
@@ -138,6 +139,8 @@
     <Settings />
   {:else if route.name === 'import'}
     <Import />
+  {:else if route.name === 'driveTest'}
+    <DriveTest />
   {/if}
   <UpdatePrompt />
   <BottomNav {route} />

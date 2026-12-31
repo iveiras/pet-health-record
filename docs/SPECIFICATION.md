@@ -215,6 +215,7 @@ Everything recorded in v1 must be recoverable in v2 and v3. Rules:
 - **Schema 6** (documents of the medical history): every `history` entry gets `documents`, an empty list. Timestamps are kept. `samples/schema-5.json` is kept as a fixture (the schema-4 sample migrated, plus history entries).
 - **Schema 7** (phase 5, health tracking): logs get `title` and the types neurological and urinary; events, `durationSeconds` and `documents`; marks, `documents`; notes, `sizeMm` and `documents`; lumps, the statuses `benign` and `gone`. The new fields start empty and timestamps are kept. `samples/schema-6.json` is kept as a fixture (the schema-5 sample migrated, plus tracking records in schema-6 shapes, which no screen could create).
 - **Merging across versions**: both phones must run the same app version to merge. If not, the app asks to update the one that is behind.
+- **Google Drive test** (temporary: Settings → "Google Drive test", `src/lib/drive.ts`): checks, before building it, whether syncing through a shared folder can work: sign-in from the installed app, writing, and reading what the other phone writes later. The plan is **one fixed file per phone**, updated on each save, with each person choosing the other's file once. It uses the narrow `drive.file` permission, so the app only reaches the files it creates and the ones chosen in Google's picker. The test uses files without pet data; its settings stay on the phone (they are not exported) and the access token is only kept in memory.
 
 ## 6. Data model
 
