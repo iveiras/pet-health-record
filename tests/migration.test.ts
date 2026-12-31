@@ -13,6 +13,8 @@ const SAMPLE_3 = readFileSync(new URL('../samples/schema-3.json', import.meta.ur
  * (grams per meal, segments of N meals, dose × times per day), which no screen could create yet.
  */
 const SAMPLE_4 = readFileSync(new URL('../samples/schema-4.json', import.meta.url), 'utf8');
+/** The schema-4 sample as schema 5 left it, plus medical history entries (one deleted). */
+const SAMPLE_5 = readFileSync(new URL('../samples/schema-5.json', import.meta.url), 'utf8');
 
 // Stores of the database at version 1, as released.
 const V1_STORES = {
@@ -317,5 +319,47 @@ describe('schema 4 → 5', async () => {
     expect(sortById(await S.db.dietSegments.toArray())).toEqual(sortById(file.tables.dietSegments));
     expect(sortById(await S.db.supplementDosages.toArray())).toEqual(sortById(file.tables.supplementDosages));
     for (const d of await S.db.supplementDosages.toArray()) expect(S.SupplementDosage.safeParse(d).success).toBe(true);
+  });
+});
+
+describe('schema 5 → 6', async () => {
+  const S = await import('../src/lib/schema');
+  const sortById = <T extends { id: string }>(l: T[]) => [...l].sort((x, y) => x.id.localeCompare(y.id));
+
+  it('gives every history entry an empty list of documents and touches nothing else', async () => {
+    const before = JSON.parse(SAMPLE_5).tables;
+    const r = await S.readFile(SAMPLE_5);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.file.schemaVersion).toBe(S.SCHEMA_VERSION);
+    expect(r.file.tables.history).toEqual(before.history.map((h: object) => ({ ...h, documents: [] })));
+    expect(r.file.tables.dietSegments).toEqual(before.dietSegments);
+    // Both phones get the same records.
+    const again = await S.readFile(SAMPLE_5);
+    if (!again.ok) throw new Error('not imported');
+    const plan = S.planMerge(r.file.tables, again.file.tables, null);
+    expect([plan.added, plan.updated, plan.conflicts.length]).toEqual([0, 0, 0]);
+  });
+
+  it('upgrades the phone\'s own database from version 5', async () => {
+    S.db.close();
+    await Dexie.delete('pet-health-record');
+    const sample = JSON.parse(SAMPLE_5);
+    const old = new Dexie('pet-health-record');
+    old.version(1).stores(V1_STORES);
+    old.version(2).stores({ reminderTypes: 'id, updatedAt' });
+    old.version(3).stores({});
+    old.version(4).stores({});
+    old.version(5).stores({});
+    await old.open();
+    for (const [name, rows] of Object.entries(sample.tables as Record<string, unknown[]>)) if (rows.length) await old.table(name).bulkAdd(rows);
+    old.close();
+
+    await S.db.open();
+    const r = await S.readFile(SAMPLE_5);
+    if (!r.ok) throw new Error('not imported');
+    const history = await S.db.history.toArray();
+    expect(history).toHaveLength(3);
+    expect(sortById(history)).toEqual(sortById(r.file.tables.history));
+    for (const h of history) expect(S.HistoryEntry.safeParse(h).success).toBe(true);
   });
 });
