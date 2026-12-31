@@ -37,7 +37,8 @@ export type Route =
   | { name: 'reminderDone'; reminderId: string; skip: boolean }
   | { name: 'sittings' }
   | { name: 'settings' }
-  | { name: 'import' };
+  | { name: 'import' }
+  | { name: 'driveTest' };
 
 export function parse(hash: string): Route {
   const [path, query = ''] = hash.replace(/^#\/?/, '').split('?');
@@ -113,7 +114,7 @@ export function parse(hash: string): Route {
     case 'sittings':
       return { name: 'sittings' };
     case 'settings':
-      return parts[1] === 'import' ? { name: 'import' } : { name: 'settings' };
+      return parts[1] === 'import' ? { name: 'import' } : parts[1] === 'drive-test' ? { name: 'driveTest' } : { name: 'settings' };
     default:
       return { name: 'home' };
   }
@@ -163,6 +164,7 @@ export const href = {
   sittings: '#/sittings',
   settings: '#/settings',
   import: '#/settings/import',
+  driveTest: '#/settings/drive-test',
 };
 
 export type Tab = 'home' | 'reminders' | 'pet' | 'sittings' | 'settings';
@@ -200,6 +202,7 @@ export function tabOf(r: Route): Tab {
     case 'reminderDone':
       return 'reminders';
     case 'import':
+    case 'driveTest':
       return 'settings';
     default:
       return 'home'; // home, the global weights form, new pet

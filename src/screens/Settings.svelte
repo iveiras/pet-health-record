@@ -73,6 +73,7 @@
   <div class="actions">
     <button type="button" class="btn primary" onclick={onExport} disabled={busy}><Icon name="share" size={20} />{t('settings.export')}</button>
     <a class="btn" href={href.import}><Icon name="upload" size={20} />{t('settings.import')}</a>
+    <a class="link-row" href={href.driveTest}>{t('settings.driveTest')}</a>
     {#if $meta?.undoAt}
       <button type="button" class="btn" onclick={onUndo} disabled={busy}>
         <Icon name="undo" size={20} />{t('settings.undo')}

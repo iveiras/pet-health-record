@@ -1,3 +1,4 @@
+import './lib/driveReturn'; // first: before the router reads the address
 import { mount } from 'svelte';
 import './app.css';
 import App from './App.svelte';
