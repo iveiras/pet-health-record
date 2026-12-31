@@ -6,6 +6,19 @@ import { liveQuery } from 'dexie';
 import { derived, writable, type Readable } from 'svelte/store';
 import type { ProcessedPhoto } from './image';
 import {
+  BodyMark as BodyMarkSchema,
+  BodyMarkNote as BodyMarkNoteSchema,
+  cleanDocuments,
+  HealthLog as HealthLogSchema,
+  HealthLogEvent as HealthLogEventSchema,
+  logForEvent,
+  statusForKind,
+  stretchLog,
+  type EventInput,
+  type LogInput,
+  type LogType,
+  type MarkInput,
+  type NoteInput,
   cleanHistoryInput,
   HistoryEntry as HistorySchema,
   type HistoryInput,
@@ -420,9 +433,10 @@ export type { Pet, WeightEntry };
 /** Every live history entry, of every pet. */
 export const historyQuery = shared(async () => (await db.history.toArray()).filter((e) => !e.deletedAt));
 
-/** Health logs, body marks and their notes (for the active problems of the summaries). */
-export const problemsQuery = shared(async () => ({
+/** Every live health log and body mark, of every pet, with their events and notes. */
+export const trackingQuery = shared(async () => ({
   healthLogs: (await db.healthLogs.toArray()).filter((r) => !r.deletedAt),
+  healthLogEvents: (await db.healthLogEvents.toArray()).filter((r) => !r.deletedAt),
   bodyMarks: (await db.bodyMarks.toArray()).filter((r) => !r.deletedAt),
   bodyMarkNotes: (await db.bodyMarkNotes.toArray()).filter((r) => !r.deletedAt),
 }));
@@ -449,6 +463,139 @@ export async function saveHistoryEntry(input: HistoryInput, id?: string): Promis
 export async function deleteHistoryEntry(id: string) {
   const cur = await db.history.get(id);
   if (cur && !cur.deletedAt) await db.history.put(touch({ ...cur, deletedAt: now() }));
+}
+
+/* ───────── Health tracking ───────── */
+
+const live = <T extends { deletedAt: string | null }>(r: T | undefined) => (r && !r.deletedAt ? r : undefined);
+export const getHealthLog = async (id: string) => live(await db.healthLogs.get(id));
+export const getHealthLogEvent = async (id: string) => live(await db.healthLogEvents.get(id));
+export const getBodyMark = async (id: string) => live(await db.bodyMarks.get(id));
+export const getBodyMarkNote = async (id: string) => live(await db.bodyMarkNotes.get(id));
+
+/** Creates a log, or updates it when `id` is given. Returns its id. */
+export async function saveHealthLog(input: LogInput, id?: string): Promise<string> {
+  const i = plain(input);
+  const clean = { ...i, title: i.title.trim(), note: i.note.trim(), endDate: i.endDate || null };
+  const cur = id ? await db.healthLogs.get(id) : undefined;
+  if (id && !cur) throw new Error('log not found');
+  const log = HealthLogSchema.parse(cur ? touch({ ...cur, ...clean }) : { ...newRecord(), ...clean });
+  await db.healthLogs.put(log);
+  return log.id;
+}
+
+/** Ends a log on a date, or opens it again with null. */
+export async function endHealthLog(id: string, endDate: string | null) {
+  const cur = await db.healthLogs.get(id);
+  if (cur) await db.healthLogs.put(HealthLogSchema.parse(touch({ ...cur, endDate })));
+}
+
+/** Deletes a log and its events. */
+export async function deleteHealthLog(id: string) {
+  await db.transaction('rw', db.healthLogs, db.healthLogEvents, async () => {
+    const at = now();
+    const cur = await db.healthLogs.get(id);
+    if (cur && !cur.deletedAt) await db.healthLogs.put({ ...cur, deletedAt: at, updatedAt: at });
+    const events = (await db.healthLogEvents.where('healthLogId').equals(id).toArray()).filter((e) => !e.deletedAt);
+    await db.healthLogEvents.bulkPut(events.map((e) => ({ ...e, deletedAt: at, updatedAt: at })));
+  });
+}
+
+/** The log of an event covers its date (it is moved only when it has to be). */
+async function coverDate(logId: string, day: string) {
+  const log = await db.healthLogs.get(logId);
+  if (!log) throw new Error('log not found');
+  const dates = stretchLog(log, day);
+  if (dates.startDate !== log.startDate || dates.endDate !== log.endDate) await db.healthLogs.put(touch({ ...log, ...dates }));
+}
+
+/** Creates an event, or updates it when `id` is given. Returns its id. */
+export async function saveHealthLogEvent(input: EventInput, id?: string): Promise<string> {
+  const i = plain(input);
+  const clean = { ...i, subtype: i.subtype.trim(), note: i.note.trim(), time: i.time || null, documents: cleanDocuments(i.documents) };
+  return db.transaction('rw', db.healthLogs, db.healthLogEvents, async () => {
+    const cur = id ? await db.healthLogEvents.get(id) : undefined;
+    if (id && !cur) throw new Error('event not found');
+    const event = HealthLogEventSchema.parse(cur ? touch({ ...cur, ...clean }) : { ...newRecord(), ...clean });
+    await db.healthLogEvents.put(event);
+    await coverDate(event.healthLogId, event.date);
+    return event.id;
+  });
+}
+
+export async function deleteHealthLogEvent(id: string) {
+  const cur = await db.healthLogEvents.get(id);
+  if (cur && !cur.deletedAt) await db.healthLogEvents.put(touch({ ...cur, deletedAt: now() }));
+}
+
+export type QuickNote = { eventId: string; logId: string; newLog: boolean };
+
+/**
+ * "It has just vomited": notes an event at the current time in the pet's open log of that type,
+ * or in a new one when there is none; `toLog` chooses the log.
+ */
+export async function noteEvent(petId: string, type: LogType, subtype: string, slot = nowSlot(), toLog?: string): Promise<QuickNote> {
+  const [date, time] = slot.split('T');
+  return db.transaction('rw', db.healthLogs, db.healthLogEvents, async () => {
+    const open = toLog ?? logForEvent(await db.healthLogs.where('petId').equals(petId).toArray(), petId, type, date)?.id;
+    const logId = open ?? (await saveHealthLog({ petId, type, title: '', startDate: date, endDate: null, note: '' }));
+    const eventId = await saveHealthLogEvent({ healthLogId: logId, date, time, subtype, durationSeconds: null, note: '', documents: [] });
+    return { eventId, logId, newLog: !open };
+  });
+}
+
+/** Undoes a quick note, with the log if it was created for it. */
+export const undoNote = (n: QuickNote) => (n.newLog ? deleteHealthLog(n.logId) : deleteHealthLogEvent(n.eventId));
+
+/** Creates a lump or wound, or updates it when `id` is given. Returns its id. */
+export async function saveBodyMark(input: MarkInput, id?: string): Promise<string> {
+  const i = plain(input);
+  const clean = {
+    ...i,
+    subtype: i.kind === 'wound' ? i.subtype : null,
+    description: i.description.trim(),
+    treatment: i.treatment.trim(),
+    documents: cleanDocuments(i.documents),
+  };
+  return db.transaction('rw', db.bodyMarks, db.bodyMarkNotes, async () => {
+    const cur = id ? await db.bodyMarks.get(id) : undefined;
+    if (id && !cur) throw new Error('mark not found');
+    const mark = BodyMarkSchema.parse(cur ? touch({ ...cur, ...clean }) : { ...newRecord(), ...clean });
+    await db.bodyMarks.put(mark);
+    // A lump turned into a wound (or the other way round): its notes take the closest status.
+    if (cur && cur.kind !== mark.kind) {
+      const notes = (await db.bodyMarkNotes.where('bodyMarkId').equals(mark.id).toArray()).filter((n) => !n.deletedAt);
+      await db.bodyMarkNotes.bulkPut(notes.map((n) => touch({ ...n, status: statusForKind(n.status, mark.kind) })));
+    }
+    return mark.id;
+  });
+}
+
+/** Deletes a mark and its notes. */
+export async function deleteBodyMark(id: string) {
+  await db.transaction('rw', db.bodyMarks, db.bodyMarkNotes, async () => {
+    const at = now();
+    const cur = await db.bodyMarks.get(id);
+    if (cur && !cur.deletedAt) await db.bodyMarks.put({ ...cur, deletedAt: at, updatedAt: at });
+    const notes = (await db.bodyMarkNotes.where('bodyMarkId').equals(id).toArray()).filter((n) => !n.deletedAt);
+    await db.bodyMarkNotes.bulkPut(notes.map((n) => ({ ...n, deletedAt: at, updatedAt: at })));
+  });
+}
+
+/** Creates a note of a mark, or updates it when `id` is given. Returns its id. */
+export async function saveBodyMarkNote(input: NoteInput, id?: string): Promise<string> {
+  const i = plain(input);
+  const clean = { ...i, text: i.text.trim(), documents: cleanDocuments(i.documents) };
+  const cur = id ? await db.bodyMarkNotes.get(id) : undefined;
+  if (id && !cur) throw new Error('note not found');
+  const note = BodyMarkNoteSchema.parse(cur ? touch({ ...cur, ...clean }) : { ...newRecord(), ...clean });
+  await db.bodyMarkNotes.put(note);
+  return note.id;
+}
+
+export async function deleteBodyMarkNote(id: string) {
+  const cur = await db.bodyMarkNotes.get(id);
+  if (cur && !cur.deletedAt) await db.bodyMarkNotes.put(touch({ ...cur, deletedAt: now() }));
 }
 
 /* ───────── Diet ───────── */

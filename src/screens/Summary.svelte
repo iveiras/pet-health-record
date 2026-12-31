@@ -2,7 +2,7 @@
   import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { clock } from '../lib/clock';
-  import { allWeightsQuery, completionsQuery, historyQuery, petQuery, problemsQuery, reminderTypeNamesQuery, remindersQuery } from '../lib/data';
+  import { allWeightsQuery, completionsQuery, historyQuery, petQuery, trackingQuery, reminderTypeNamesQuery, remindersQuery } from '../lib/data';
   import { formatDate, formatKg } from '../lib/format';
   import {
     currentText,
@@ -28,7 +28,7 @@
   const reminders = remindersQuery();
   const completions = completionsQuery();
   const history = historyQuery();
-  const problems = problemsQuery();
+  const problems = trackingQuery();
   const typeNames = reminderTypeNamesQuery();
   const day = $derived(slotParts($clock)[0]);
 

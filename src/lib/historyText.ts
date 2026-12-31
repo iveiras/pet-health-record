@@ -2,7 +2,10 @@
 import { formatAge, formatDate, formatKg } from './format';
 import type { MessageKey } from './i18n/es';
 import { doseText, recurrenceText, typeLabel } from './reminderText';
-import { ageOn, type ActiveProblem, type HistoryType, type Pet, type PetSummary, type ReminderType, type TimelineItem } from './schema';
+import { ageOn, type HistoryType, type Pet, type PetSummary, type ReminderType, type TimelineItem } from './schema';
+import { problemText } from './trackingText';
+
+export { problemText };
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -70,13 +73,6 @@ export function patientLine(pet: Pet, t: Translate, day?: string) {
   ]
     .filter(Boolean)
     .join(' · ');
-}
-
-/** "Bulto · en observación · desde el 3 nov 2026", "Seguimiento digestivo · desde el 1 dic 2026". */
-export function problemText(p: ActiveProblem, t: Translate, locale: string) {
-  const since = t('hist.since', { date: long(p.since, locale) });
-  if (p.kind === 'log') return [t(`sum.log.${p.log.type}` as MessageKey), p.log.note, since].filter(Boolean).join(' · ');
-  return [t(`sum.mark.${p.mark.kind}` as MessageKey), t(`sum.status.${p.status}` as MessageKey), p.mark.description, since].filter(Boolean).join(' · ');
 }
 
 /** A treatment in course: "Antibiótico · Cada 8 horas · 00:00, 08:00 y 16:00 · hasta el 18 dic". */

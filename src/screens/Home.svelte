@@ -1,15 +1,18 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
+  import LogRow from '../lib/components/LogRow.svelte';
+  import MarkStatusBadge from '../lib/components/MarkStatusBadge.svelte';
   import PetTag from '../lib/components/PetTag.svelte';
-  import { metaQuery, petsQuery, photosQuery, photoSrc, remindersQuery } from '../lib/data';
+  import { metaQuery, petsQuery, photosQuery, photoSrc, remindersQuery, trackingQuery } from '../lib/data';
   import { backupWarningDays, formatLongDate } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { href } from '../lib/router.svelte';
   import ReminderCalendar from '../lib/components/ReminderCalendar.svelte';
   import { clock } from '../lib/clock';
   import { dueText } from '../lib/reminderText';
-  import { dueInfo, dueTime, pendingSlots, reminderCards } from '../lib/schema';
+  import { dueInfo, dueTime, openProblems, pendingSlots, reminderCards } from '../lib/schema';
+  import { markTitle } from '../lib/trackingText';
 
   const pets = petsQuery();
   const photos = photosQuery();
@@ -19,6 +22,11 @@
   // Every pet's reminders (the overview is never filtered): overdue and due within 7 days, then the calendar.
   const cards = $derived(reminderCards($reminders ?? [], ($pets ?? []).map((p) => p.id)));
   const soon = $derived(cards.filter((c) => dueInfo(c.nextDate, dueTime(c), $clock).bucket !== 'later'));
+  // Open health tracking of every pet, in their order (not the lumps known to be harmless).
+  const tracking = trackingQuery();
+  const problems = $derived(
+    $tracking ? ($pets ?? []).flatMap((p) => openProblems($tracking, p.id).map((x) => ({ ...x, pet: p }))) : [],
+  );
   const warnDays = $derived($meta ? backupWarningDays($meta.lastExport, $meta.firstRun) : null);
   // Fixed dates (or doses) gone by unmarked: "2 sin marcar" instead of how late the first one is.
   const dueLabel = (c: (typeof soon)[number], late: boolean, days: number) => {
@@ -87,6 +95,29 @@
 
   <h2 class="section">{t('home.calendar')}</h2>
   <ReminderCalendar {cards} pets={petMap} />
+
+  {#if problems.length}
+    <h2 class="section">{t('home.tracking')}</h2>
+    <ul class="list entries">
+      {#each problems as p (p.kind === 'log' ? p.log.id : p.mark.id)}
+        <li>
+          {#if p.kind === 'log'}
+            <LogRow log={p.log} events={p.events}>
+              {#snippet tag()}<span class="tag"><PetTag pet={p.pet} /></span>{/snippet}
+            </LogRow>
+          {:else}
+            <a class="row-link" href={href.mark(p.pet.id, p.mark.id)}>
+              <span class="text">
+                <span class="title">{markTitle(p.mark, t)}</span>
+                <MarkStatusBadge status={p.status} />
+                <span class="tag"><PetTag pet={p.pet} /></span>
+              </span>
+            </a>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </main>
 
 <style>
@@ -137,6 +168,10 @@
       width: 84px !important;
       height: 84px !important;
     }
+  }
+  .tag {
+    display: flex;
+    margin-top: 3px;
   }
   .upcoming .name {
     font-weight: 700;

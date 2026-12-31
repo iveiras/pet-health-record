@@ -4,6 +4,7 @@ import { es, type MessageKey } from '../src/lib/i18n/es';
 import { currentText, itemDetail, patientLine, problemText, summaryText, whenText } from '../src/lib/historyText';
 import {
   activeProblems,
+  openProblems,
   cleanHistoryInput,
   completeCard,
   completeFixed,
@@ -118,7 +119,7 @@ describe('treatments are the Treatment reminders, seen as periods', () => {
 
 describe('active problems', () => {
   const base = { ...newRecord(), petId: P1 };
-  const log = (over: Partial<HealthLog>): HealthLog => ({ ...base, id: crypto.randomUUID(), type: 'digestive', startDate: '2026-12-01', endDate: null, note: '', ...over });
+  const log = (over: Partial<HealthLog>): HealthLog => ({ ...base, id: crypto.randomUUID(), type: 'digestive', title: '', startDate: '2026-12-01', endDate: null, note: '', ...over });
   const mark = (over: Partial<BodyMark>): BodyMark => ({
     ...base,
     id: crypto.randomUUID(),
@@ -132,26 +133,37 @@ describe('active problems', () => {
     initialSizeMm: null,
     description: '',
     treatment: '',
+    documents: [],
     ...over,
   });
 
   it('are open health logs and body marks not removed or closed', () => {
     const lump = mark({ description: 'Costado izquierdo' });
     const removed = mark({ detectedDate: '2026-10-01' });
+    const gone = mark({ detectedDate: '2026-10-02' });
+    const benign = mark({ detectedDate: '2026-10-03', description: 'Lipoma en el pecho', initialSizeMm: 8 });
+    const epilepsy = log({ type: 'neurological', title: 'Epilepsia', startDate: '2021-07-29' });
+    const seizure = (date: string) => ({ ...newRecord(), healthLogId: epilepsy.id, date, time: null, subtype: 'seizure', durationSeconds: 60, note: '', documents: [] });
     const wound = mark({ kind: 'wound', subtype: 'cut', detectedDate: '2026-12-10' });
     const t = {
-      healthLogs: [log({ note: 'Heces blandas' }), log({ endDate: '2026-12-05' }), log({ petId: P2 })],
-      bodyMarks: [lump, removed, wound],
+      healthLogs: [log({ note: 'Heces blandas' }), log({ endDate: '2026-12-05' }), log({ endDate: DAY }), log({ petId: P2 }), epilepsy],
+      healthLogEvents: [seizure('2026-02-01'), seizure('2026-03-31'), { ...seizure('2026-04-01'), deletedAt: '2026-04-02T10:00:00.000Z' }],
+      bodyMarks: [lump, removed, gone, benign, wound],
       bodyMarkNotes: [
-        { ...newRecord(), bodyMarkId: lump.id, date: '2026-11-20', text: 'Igual', status: 'study' as const },
-        { ...newRecord(), bodyMarkId: removed.id, date: '2026-11-14', text: 'Fuera', status: 'removed' as const },
+        { ...newRecord(), bodyMarkId: lump.id, date: '2026-11-20', text: 'Igual', status: 'study' as const, sizeMm: 13, documents: [] },
+        { ...newRecord(), bodyMarkId: removed.id, date: '2026-11-14', text: 'Fuera', status: 'removed' as const, sizeMm: null, documents: [] },
+        { ...newRecord(), bodyMarkId: gone.id, date: '2026-11-14', text: 'Ya no está', status: 'gone' as const, sizeMm: null, documents: [] },
+        { ...newRecord(), bodyMarkId: benign.id, date: '2026-11-14', text: 'Lipoma', status: 'benign' as const, sizeMm: null, documents: [] },
       ],
     };
     const ps = activeProblems(t, P1, DAY);
+    expect(openProblems(t, P1, DAY)).toHaveLength(ps.length - 1); // without the harmless one
     expect(ps.map((p) => problemText(p, tEs, 'es-ES'))).toEqual([
       'Herida · abierta · desde el 10 dic 2026',
       'Seguimiento digestivo · Heces blandas · desde el 1 dic 2026',
-      'Bulto · en estudio · Costado izquierdo · desde el 3 nov 2026',
+      'Bulto · en estudio · Costado izquierdo · 1,3 cm · desde el 3 nov 2026',
+      'Bulto · benigno · Lipoma en el pecho · 0,8 cm · desde el 3 oct 2026',
+      'Epilepsia (seguimiento neurológico) · desde el 29 jul 2021 · 2 × convulsión, última vez el 31 mar 2026',
     ]);
   });
 });
@@ -165,9 +177,10 @@ describe('summaries for the vet', () => {
       ...w,
       weights: [weight('2026-10-01', 24), weight('2026-12-01', 24.5)],
       healthLogs: [],
+      healthLogEvents: [],
       bodyMarks: [],
       bodyMarkNotes: [],
-    } as unknown as Pick<Tables, 'weights' | 'reminders' | 'completions' | 'history' | 'healthLogs' | 'bodyMarks' | 'bodyMarkNotes'>;
+    } as unknown as Pick<Tables, 'weights' | 'reminders' | 'completions' | 'history' | 'healthLogs' | 'healthLogEvents' | 'bodyMarks' | 'bodyMarkNotes'>;
   };
 
   it('gather the profile, what is in course, the relevant milestones, the latest weight and the latest dates', () => {

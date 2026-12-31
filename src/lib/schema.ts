@@ -14,6 +14,9 @@
  *    (`toDate`, `toMeal`) instead of lasting N meals; prices and package sizes may be unknown;
  *    supplement dosages are a list of takes (dose, meal, days) instead of dose × times per day.
  *  - 6 (30 Dec 2026): medical history entries get `documents`: links to their reports and results.
+ *  - 7 (31 Dec 2026): health tracking. Logs get a title and the types neurological and urinary;
+ *    events, a duration; notes of a lump or wound, a size; lumps, the statuses benign and gone; and
+ *    events, marks and notes, `documents`.
  *
  * Conventions
  *  - Every record: id (UUID), createdAt, updatedAt (UTC, toISOString()),
@@ -35,7 +38,7 @@ import Dexie, { type Table } from 'dexie';
 import { z } from 'zod';
 
 export const APP_ID = 'pet-health-record';
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /* ───────────────────────── Primitives ───────────────────────── */
 const uuid = z.string().uuid();
@@ -149,7 +152,7 @@ export const Completion = z
  * `treatment` records one with no doses to follow (e.g. a past one), with `endDate` and `dosage`.
  * "Ongoing" = date <= today <= endDate (derived).
  */
-/** A report or result of an entry, kept elsewhere (Google Drive): only its link is stored. */
+/** A report or result (of a history entry, an event, a lump…), kept elsewhere (Google Drive): only its link is stored. */
 export const HistoryDocument = z
   .object({
     name: z.string(), // "Biochemistry"; '' = shown as "Document"
@@ -268,14 +271,16 @@ export const SupplementDosage = z
   .strict();
 
 /* ───────────────────────── Health logs ─────────────────────────
- * Digestive, respiratory and other: events with date and note.
+ * Digestive, respiratory, neurological, urinary and other: events with date and note.
  * Lumps and wounds: "body marks" with a location and a log of notes.
  */
+export const LOG_TYPES = ['digestive', 'respiratory', 'neurological', 'urinary', 'other'] as const;
 export const HealthLog = z
   .object({
     ...base,
     petId: uuid,
-    type: z.enum(['digestive', 'respiratory', 'other']),
+    type: z.enum(LOG_TYPES), // neurological and urinary: schema 7
+    title: z.string(), // "Asthma"; '' = shown as its type (schema 7)
     startDate: date,
     endDate: date.nullable(),
     note: text,
@@ -288,15 +293,26 @@ export const HealthLogEvent = z
     healthLogId: uuid,
     date,
     time: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
-    subtype: z.string().min(1), // vomiting, diarrhoea, cough…
+    subtype: z.string().min(1), // one of EVENT_SUBTYPES (translated when shown) or the user's own words
+    durationSeconds: z.number().int().positive().nullable(), // e.g. of a seizure (schema 7)
     note: text,
+    documents: z.array(HistoryDocument).max(MAX_DOCUMENTS), // schema 7
   })
   .strict();
+
+/** What usually happens in each type of log; anything else is written by hand. */
+export const EVENT_SUBTYPES: Record<(typeof LOG_TYPES)[number], readonly string[]> = {
+  digestive: ['vomiting', 'diarrhoea', 'soft_stool', 'blood_in_stool', 'constipation', 'nausea', 'no_appetite'],
+  respiratory: ['cough', 'sneezing', 'nasal_discharge', 'breathing_difficulty', 'wheezing'],
+  neurological: ['seizure', 'tremor', 'disorientation', 'loss_of_balance', 'fainting'],
+  urinary: ['accident', 'blood_in_urine', 'straining', 'frequent_urination', 'not_urinating'],
+  other: ['limping', 'itching', 'lethargy', 'pain', 'fever'],
+};
 
 export const VIEWS = ['left', 'right', 'top', 'bottom'] as const;
 export const WOUND_SUBTYPES = ['cut', 'scratch', 'bite', 'abrasion', 'burn', 'surgical', 'allergic_reaction', 'self_inflicted', 'other'] as const;
 export const MARK_STATUSES = {
-  lump: ['observation', 'study', 'removed'],
+  lump: ['observation', 'study', 'benign', 'removed', 'gone'], // benign and gone: schema 7
   wound: ['open', 'healing', 'closed'],
 } as const;
 export const INITIAL_MARK_STATUS = { lump: 'observation', wound: 'open' } as const;
@@ -315,6 +331,7 @@ export const BodyMark = z
     initialSizeMm: z.number().positive().nullable(),
     description: text, // for wounds: cause or context
     treatment: text,
+    documents: z.array(HistoryDocument).max(MAX_DOCUMENTS), // schema 7
   })
   .strict();
 
@@ -325,6 +342,8 @@ export const BodyMarkNote = z
     date,
     text: z.string().min(1), // what was done and how it looks
     status: z.enum([...MARK_STATUSES.lump, ...MARK_STATUSES.wound]), // must match its kind (see consistency)
+    sizeMm: z.number().positive().nullable(), // to see whether it grows (schema 7)
+    documents: z.array(HistoryDocument).max(MAX_DOCUMENTS), // schema 7
   })
   .strict();
 
@@ -573,6 +592,17 @@ db.version(6)
   .upgrade(async (tx) => {
     const out = MIGRATIONS[5]({ schemaVersion: 5, tables: { history: await tx.table('history').toArray() } }).tables;
     await tx.table('history').bulkPut(out.history);
+  });
+
+// Schema 7: health tracking (see MIGRATIONS[6]).
+db.version(7)
+  .stores({})
+  .upgrade(async (tx) => {
+    const names = ['healthLogs', 'healthLogEvents', 'bodyMarks', 'bodyMarkNotes'];
+    const tables: Record<string, unknown[]> = {};
+    for (const n of names) tables[n] = await tx.table(n).toArray();
+    const out = MIGRATIONS[6]({ schemaVersion: 6, tables }).tables;
+    for (const n of names) await tx.table(n).bulkPut(out[n]);
   });
 
 /* ───────────────────────── Interface language ─────────────────────────
@@ -1307,19 +1337,26 @@ export function historyTimeline(entries: HistoryEntry[], reminders: Reminder[], 
   return { timeline, current };
 }
 
-/** Problems still open: health logs without an end (or ending later) and body marks not removed or closed. */
-export type ActiveProblem = { kind: 'log'; since: string; log: HealthLog } | { kind: 'mark'; since: string; mark: BodyMark; status: string };
+/** Problems still open: health logs without an end (or ending later) and body marks not removed, gone or closed. */
+export type ActiveProblem =
+  | { kind: 'log'; since: string; log: HealthLog; events: HealthLogEvent[] }
+  | { kind: 'mark'; since: string; mark: BodyMark; status: MarkStatus; sizeMm: number | null };
+type TrackingTables = Pick<Tables, 'healthLogs' | 'healthLogEvents' | 'bodyMarks' | 'bodyMarkNotes'>;
 
-export function activeProblems(t: Pick<Tables, 'healthLogs' | 'bodyMarks' | 'bodyMarkNotes'>, petId: string, day = today()): ActiveProblem[] {
+export function activeProblems(t: TrackingTables, petId: string, day = today()): ActiveProblem[] {
   const logs = t.healthLogs
-    .filter((l) => !l.deletedAt && l.petId === petId && l.startDate <= day && (l.endDate === null || l.endDate >= day))
-    .map((log): ActiveProblem => ({ kind: 'log', since: log.startDate, log }));
+    .filter((l) => !l.deletedAt && l.petId === petId && l.startDate <= day && isLogOpen(l, day))
+    .map((log): ActiveProblem => ({ kind: 'log', since: log.startDate, log, events: eventsOf(t.healthLogEvents, log.id) }));
   const marks = t.bodyMarks
     .filter((m) => !m.deletedAt && m.petId === petId)
-    .map((mark): ActiveProblem => ({ kind: 'mark', since: mark.detectedDate, mark, status: bodyMarkStatus(mark, t.bodyMarkNotes) }))
+    .map((mark): ActiveProblem => ({ kind: 'mark', since: mark.detectedDate, mark, status: bodyMarkStatus(mark, t.bodyMarkNotes), sizeMm: markSizes(mark, t.bodyMarkNotes).at(-1)?.mm ?? null }))
     .filter((p) => p.kind === 'mark' && !isMarkClosed(p.status));
   return [...logs, ...marks].sort((a, b) => b.since.localeCompare(a.since));
 }
+
+/** The problems to keep an eye on: the active ones except the lumps known to be harmless. */
+export const openProblems = (t: TrackingTables, petId: string, day = today()) =>
+  activeProblems(t, petId, day).filter((p) => p.kind === 'log' || p.status !== 'benign');
 
 /** What a vet needs to know, for the short and the extended summaries (the extended one adds the timeline and the latest dates). */
 export type PetSummary = {
@@ -1335,7 +1372,7 @@ export type PetSummary = {
 };
 
 export function petSummary(
-  t: Pick<Tables, 'weights' | 'reminders' | 'completions' | 'history' | 'healthLogs' | 'bodyMarks' | 'bodyMarkNotes'>,
+  t: Pick<Tables, 'weights' | 'reminders' | 'completions' | 'history'> & TrackingTables,
   pet: Pet,
   day = today(),
 ): PetSummary {
@@ -1361,6 +1398,10 @@ export type HistoryInput = Pick<HistoryEntry, 'petId' | 'date' | 'endDate' | 'ty
 /** What was pasted as a link: the address in it, if any (sharing from Drive may add the file's name). */
 export const linkIn = (s: string) => s.match(/https:\/\/\S+/)?.[0] ?? s.trim();
 export const validLink = (s: string) => HistoryDocument.shape.url.safeParse(linkIn(s)).success;
+/** A link that is not one, or a name without its link. */
+export const documentError = (d: HistoryDocument) => (d.url.trim() ? !validLink(d.url) : !!d.name.trim());
+export const documentsError = (ds: HistoryDocument[]) => ds.some(documentError);
+export const cleanDocuments = (ds: HistoryDocument[]) => ds.map((d) => ({ name: d.name.trim(), url: linkIn(d.url) })).filter((d) => d.url);
 
 /** Cleans what the form gives: trimmed texts; the end and the dosage only for treatments; no empty documents. */
 export function cleanHistoryInput(i: HistoryInput): HistoryInput {
@@ -1375,7 +1416,7 @@ export function cleanHistoryInput(i: HistoryInput): HistoryInput {
     description: i.description.trim(),
     clinic: i.clinic.trim(),
     relevant: i.relevant,
-    documents: i.documents.map((d) => ({ name: d.name.trim(), url: linkIn(d.url) })).filter((d) => d.url),
+    documents: cleanDocuments(i.documents),
   };
 }
 
@@ -1385,8 +1426,7 @@ export function historyErrors(i: HistoryInput, day = today()) {
     title: !i.title.trim(),
     date: !/^\d{4}-\d{2}-\d{2}$/.test(i.date) || i.date > day,
     end: i.type === 'treatment' && !!i.endDate && (!/^\d{4}-\d{2}-\d{2}$/.test(i.endDate) || i.endDate < i.date),
-    // A link that is not one, or a name without its link.
-    documents: i.documents.some((d) => (d.url.trim() ? !validLink(d.url) : !!d.name.trim())),
+    documents: documentsError(i.documents),
   };
 }
 
@@ -1670,14 +1710,155 @@ export function changeDosage(current: SupplementDosage | null, next: Pick<Supple
 /** Same takes (to know whether the dosage changed). */
 export const sameTakes = (a: SupplementTake[], b: SupplementTake[]) => canonical(a) === canonical(b);
 
-/* ───────────────────────── Rules: body marks ───────────────────────── */
-export function bodyMarkStatus(m: BodyMark, notes: BodyMarkNote[]): string {
-  const last = notes
-    .filter((n) => n.bodyMarkId === m.id && !n.deletedAt)
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))[0];
-  return last?.status ?? INITIAL_MARK_STATUS[m.kind];
+/* ───────────────────────── Rules: health logs ───────────────────────── */
+export type LogType = (typeof LOG_TYPES)[number];
+
+/** Without an end, or ending later: a log finished today is no longer open. */
+export const isLogOpen = (l: Pick<HealthLog, 'endDate'>, day = today()) => l.endDate === null || l.endDate > day;
+
+/** Live events of a log, newest first (those without a time, after the others of their day). */
+export const eventsOf = (events: HealthLogEvent[], logId: string) =>
+  events
+    .filter((e) => e.healthLogId === logId && !e.deletedAt)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? '') || b.createdAt.localeCompare(a.createdAt));
+
+/** The log a quick note goes to: the pet's open one of that type; of several, the one started last. */
+export const logForEvent = (logs: HealthLog[], petId: string, type: LogType, day = today()) =>
+  logs
+    .filter((l) => !l.deletedAt && l.petId === petId && l.type === type && isLogOpen(l, day))
+    .sort((a, b) => b.startDate.localeCompare(a.startDate) || b.createdAt.localeCompare(a.createdAt))[0];
+
+/** The dates a log needs to hold an event of `day`: it starts earlier or ends later if necessary. */
+export const stretchLog = (l: Pick<HealthLog, 'startDate' | 'endDate'>, day: string) => ({
+  startDate: day < l.startDate ? day : l.startDate,
+  endDate: l.endDate !== null && day > l.endDate ? day : l.endDate,
+});
+
+/** How many events of each kind, most frequent first. */
+export function subtypeCounts(events: Pick<HealthLogEvent, 'subtype'>[]): [string, number][] {
+  const n = new Map<string, number>();
+  for (const e of events) n.set(e.subtype, (n.get(e.subtype) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
-export const isMarkClosed = (status: string) => status === 'removed' || status === 'closed';
+
+const monthsFrom = (from: string, to: string) => {
+  const out: string[] = [];
+  let [y, m] = from.split('-').map(Number);
+  for (let k = from; k <= to; k = `${y}-${String(m).padStart(2, '0')}`) {
+    out.push(k);
+    if (++m > 12) [y, m] = [y + 1, 1];
+  }
+  return out;
+};
+
+/**
+ * Events per period, for the chart: the last 12 months, or everything since the first event, per
+ * month up to two years and per year beyond. Keys: '2026-12' or '2026'. Empty periods are included.
+ */
+export function eventsPerPeriod(events: Pick<HealthLogEvent, 'date'>[], range: 'year' | 'all', day = today()): { key: string; n: number }[] {
+  const month = day.slice(0, 7);
+  const yearAgo = addMonthKey(month, -11);
+  const first = events.reduce((a, e) => (e.date.slice(0, 7) < a ? e.date.slice(0, 7) : a), month);
+  let keys = monthsFrom(range === 'year' ? yearAgo : first < yearAgo ? first : yearAgo, month);
+  if (keys.length > 24) keys = [...new Set(keys.map((k) => k.slice(0, 4)))];
+  const n = new Map(keys.map((k) => [k, 0]));
+  for (const e of events) {
+    const k = e.date.slice(0, keys[0].length);
+    if (n.has(k)) n.set(k, n.get(k)! + 1);
+  }
+  return keys.map((key) => ({ key, n: n.get(key)! }));
+}
+const addMonthKey = (key: string, by: number) => {
+  const [y, m] = key.split('-').map(Number);
+  const i = y * 12 + m - 1 + by;
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
+};
+
+/** What the forms of a log and of an event edit. */
+export type LogInput = Pick<HealthLog, 'petId' | 'type' | 'title' | 'startDate' | 'endDate' | 'note'>;
+export type EventInput = Pick<HealthLogEvent, 'healthLogId' | 'date' | 'time' | 'subtype' | 'durationSeconds' | 'note' | 'documents'>;
+
+const isDate = (s: string | null) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+export const logErrors = (i: LogInput, day = today()) => ({
+  date: !isDate(i.startDate) || i.startDate > day,
+  end: !!i.endDate && (!isDate(i.endDate) || i.endDate < i.startDate),
+});
+export const eventErrors = (i: EventInput, slot = nowSlot()) => {
+  const [day, time] = slotParts(slot);
+  return {
+    subtype: !i.subtype.trim(),
+    date: !isDate(i.date) || i.date > day || (i.date === day && !!i.time && !!time && i.time > time),
+    documents: documentsError(i.documents),
+  };
+};
+
+/* ───────────────────────── Rules: body marks ───────────────────────── */
+export type MarkKind = BodyMark['kind'];
+export type MarkStatus = BodyMarkNote['status'];
+export type View = (typeof VIEWS)[number];
+
+/** Live notes of a mark, newest first. */
+export const notesOf = (notes: BodyMarkNote[], markId: string) =>
+  notes
+    .filter((n) => n.bodyMarkId === markId && !n.deletedAt)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+
+export const bodyMarkStatus = (m: BodyMark, notes: BodyMarkNote[]): MarkStatus => notesOf(notes, m.id)[0]?.status ?? INITIAL_MARK_STATUS[m.kind];
+
+/** Nothing left to follow: removed, gone or closed. */
+export const isMarkClosed = (status: string) => status === 'removed' || status === 'gone' || status === 'closed';
+
+/** Colour of a status: what needs attention, what is being watched, what is known to be harmless, what is over. */
+export type MarkTone = 'alert' | 'watch' | 'calm' | 'done';
+export const markTone = (s: MarkStatus): MarkTone =>
+  s === 'open' || s === 'study' ? 'alert' : s === 'healing' || s === 'observation' ? 'watch' : s === 'benign' ? 'calm' : 'done';
+
+/** Sizes noted over time, oldest first: the initial one and those of its notes. */
+export const markSizes = (m: BodyMark, notes: BodyMarkNote[]) => [
+  ...(m.initialSizeMm ? [{ date: m.detectedDate, mm: m.initialSizeMm }] : []),
+  ...notesOf(notes, m.id)
+    .reverse()
+    .flatMap((n) => (n.sizeMm ? [{ date: n.date, mm: n.sizeMm }] : [])),
+];
+
+/** The closest status of the other kind, when a lump turns out to be a wound or the other way round. */
+export const statusForKind = (s: MarkStatus, kind: MarkKind): MarkStatus => {
+  if ((MARK_STATUSES[kind] as readonly string[]).includes(s)) return s;
+  const map: Record<MarkStatus, MarkStatus> = {
+    observation: 'open',
+    study: 'open',
+    benign: 'healing',
+    removed: 'closed',
+    gone: 'closed',
+    open: 'observation',
+    healing: 'observation',
+    closed: 'gone',
+  };
+  return map[s];
+};
+
+/** Silhouette of a species. A mark keeps the one it was drawn on. */
+export const templateOf = (species: Pet['species']) => `${species}-v1`;
+
+/** What the forms of a mark and of a note edit. */
+export type MarkInput = Pick<
+  BodyMark,
+  'petId' | 'kind' | 'subtype' | 'template' | 'view' | 'x' | 'y' | 'detectedDate' | 'initialSizeMm' | 'description' | 'treatment' | 'documents'
+>;
+export type NoteInput = Pick<BodyMarkNote, 'bodyMarkId' | 'date' | 'text' | 'status' | 'sizeMm' | 'documents'>;
+
+export const markErrors = (i: Omit<MarkInput, 'x' | 'y'> & { x: number | null; y: number | null }, day = today()) => ({
+  place: i.x === null || i.y === null,
+  date: !isDate(i.detectedDate) || i.detectedDate > day,
+  documents: documentsError(i.documents),
+});
+export const noteErrors = (i: NoteInput, detected: string, day = today()) => ({
+  text: !i.text.trim(),
+  date: !isDate(i.date) || i.date > day,
+  early: isDate(i.date) && i.date < detected,
+  documents: documentsError(i.documents),
+});
 
 /* ───────────────────────── Rules: insurance (v2) ───────────────────────── */
 export function coveredInPeriod(p: PolicyPeriod, policy: Policy, expenses: Expense[]): number {
@@ -1896,6 +2077,18 @@ export const MIGRATIONS: Record<number, (f: any) => any> = {
     const tables = { ...f.tables };
     tables.history = (tables.history ?? []).map((h: any) => ({ ...h, documents: [] }));
     return { ...f, schemaVersion: 6, tables };
+  },
+  /** 6 → 7: the new fields of health tracking, empty. Timestamps are kept. */
+  6: (f) => {
+    const add = (rows: any[] | undefined, extra: object) => (rows ?? []).map((r) => ({ ...r, ...extra }));
+    const tables = {
+      ...f.tables,
+      healthLogs: add(f.tables.healthLogs, { title: '' }),
+      healthLogEvents: add(f.tables.healthLogEvents, { durationSeconds: null, documents: [] }),
+      bodyMarks: add(f.tables.bodyMarks, { documents: [] }),
+      bodyMarkNotes: add(f.tables.bodyMarkNotes, { sizeMm: null, documents: [] }),
+    };
+    return { ...f, schemaVersion: 7, tables };
   },
 };
 

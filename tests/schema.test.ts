@@ -197,8 +197,8 @@ describe('supplement takes', () => {
 
 describe('body marks', () => {
   it('takes the status of the latest note', () => {
-    const m: S.BodyMark = { ...R(), petId: pet.id, kind: 'wound', subtype: 'cut', template: 'dog-v1', view: 'right', x: 0.3, y: 0.8, detectedDate: '2026-12-02', initialSizeMm: 12, description: '', treatment: '' };
-    const note = (date: string, status: S.BodyMarkNote['status']): S.BodyMarkNote => ({ ...R(), bodyMarkId: m.id, date, text: 'x', status });
+    const m: S.BodyMark = { ...R(), petId: pet.id, kind: 'wound', subtype: 'cut', template: 'dog-v1', view: 'right', x: 0.3, y: 0.8, detectedDate: '2026-12-02', initialSizeMm: 12, description: '', treatment: '', documents: [] };
+    const note = (date: string, status: S.BodyMarkNote['status']): S.BodyMarkNote => ({ ...R(), bodyMarkId: m.id, date, text: 'x', status, sizeMm: null, documents: [] });
     expect(S.bodyMarkStatus(m, [])).toBe('open');
     expect(S.bodyMarkStatus(m, [note('2026-12-02', 'open'), note('2026-12-08', 'healing')])).toBe('healing');
   });

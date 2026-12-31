@@ -261,6 +261,7 @@ h2.section {
 
 .field input,
 .field textarea,
+.field select,
 .input {
   display: block;
   width: 100%;
@@ -280,6 +281,7 @@ h2.section {
 
 .field input:focus,
 .field textarea:focus,
+.field select:focus,
 .input:focus {
   border-color: var(--accent);
   outline: 2px solid var(--accent);
@@ -430,6 +432,68 @@ h2.section {
   font-weight: 600;
 }
 
+/* Options to choose one of, wrapping (type of an entry, kind of an event…) */
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.choice button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.choice button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* A list whose rows are links, each with an optional button at its right end (its documents) */
+.entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.entries > li {
+  display: flex;
+}
+.entries > li + li {
+  border-top: 1px solid var(--border);
+}
+.entries .row-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 16px;
+  min-height: 56px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.entries .text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.entries .date,
+.entries .sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+.entries .title {
+  font-weight: 700;
+}
+
 /* Floating button to add to a list, above the bottom bar */
 .fab {
   position: fixed;
@@ -441,6 +505,7 @@ h2.section {
   gap: 6px;
   min-height: 52px;
   padding: 0 20px;
+  border: 0;
   border-radius: 26px;
   background: var(--accent);
   color: var(--on-accent);
