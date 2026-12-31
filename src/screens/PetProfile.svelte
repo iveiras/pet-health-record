@@ -2,15 +2,15 @@
   import BackLink from '../lib/components/BackLink.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import PetAvatar from '../lib/components/PetAvatar.svelte';
+  import QuickNoteSheet from '../lib/components/QuickNoteSheet.svelte';
   import WeightChart from '../lib/components/WeightChart.svelte';
   import { clock } from '../lib/clock';
-  import { completionCountsQuery, completionsQuery, dietQuery, historyQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, weightsQuery } from '../lib/data';
+  import { completionCountsQuery, completionsQuery, dietQuery, historyQuery, petQuery, photosQuery, photoSrc, remindersQuery, setArchived, trackingQuery, weightsQuery } from '../lib/data';
   import { formatAge, formatDate, formatDelta, formatKg, formatNumber } from '../lib/format';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import type { MessageKey } from '../lib/i18n/es';
   import { doseText, recurrenceText } from '../lib/reminderText';
   import { href } from '../lib/router.svelte';
-  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, gramsOn, historyTimeline, petVariants, reminderCards, resolveMeals, today, type ReminderCard } from '../lib/schema';
+  import { addDays, ageOn, cardRemaining, dueInfo, dueTime, gramsOn, historyTimeline, openProblems, petVariants, reminderCards, resolveMeals, today, type ReminderCard } from '../lib/schema';
 
   let { id }: { id: string } = $props();
 
@@ -18,7 +18,15 @@
   const weights = $derived(weightsQuery(id));
   const photos = photosQuery();
 
-  const sections: { key: MessageKey }[] = [{ key: 'pet.health' }];
+  // Health tile: what is open now (logs, and lumps and wounds being followed; not the harmless ones).
+  const tracking = trackingQuery();
+  let noting = $state(false);
+  const healthSub = $derived.by(() => {
+    if (!$tracking) return '';
+    const any = $tracking.healthLogs.some((l) => l.petId === id) || $tracking.bodyMarks.some((m) => m.petId === id);
+    const n = openProblems($tracking, id).length;
+    return !any ? t('pet.healthNone') : n === 0 ? t('pet.healthNoneOpen') : n === 1 ? t('pet.healthOpen1') : t('pet.healthOpen', { n });
+  });
   // Diet tile: what it eats today (and how much), or what is missing.
   const diet = dietQuery();
   const dietSub = $derived.by(() => {
@@ -114,6 +122,8 @@
       </div>
     {/if}
 
+    <button type="button" class="btn primary note-btn" onclick={() => (noting = true)}><Icon name="plus" size={20} />{t('pet.noteSomething')}</button>
+
     <h2 class="section">{t('weight.title')}</h2>
     <div class="card weight">
       {#if latest}
@@ -190,15 +200,15 @@
         <span class="tile-title">{t('pet.diet')}</span>
         <span class="tile-sub">{dietSub}</span>
       </a>
-      {#each sections as s (s.key)}
-        <div class="tile" aria-disabled="true">
-          <span class="tile-title">{t(s.key)}</span>
-          <span class="tile-sub">{t('common.comingSoon')}</span>
-        </div>
-      {/each}
+      <a class="tile link" href={href.health(id)}>
+        <span class="tile-title">{t('pet.health')}</span>
+        <span class="tile-sub">{healthSub}</span>
+      </a>
     </div>
   {/if}
 </main>
+
+<QuickNoteSheet bind:open={noting} petId={id} petName={$pet?.name ?? ''} />
 
 <style>
   .topbar {
@@ -214,6 +224,9 @@
   }
   header h1 {
     margin: 0;
+  }
+  .note-btn {
+    margin-top: 12px;
   }
   .species {
     color: var(--accent);

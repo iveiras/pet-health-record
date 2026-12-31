@@ -3,7 +3,7 @@
  * the one they are filtered by. Shown on the centre button of the bottom bar.
  * Per session only: it is never stored nor exported.
  */
-import type { Route } from './router.svelte';
+import { petOf, type Route } from './router.svelte';
 
 const state = $state<{ petId: string | null }>({ petId: null });
 
@@ -17,21 +17,7 @@ export const setContextPet = (id: string | null) => {
  * every other screen keeps it, so the first tab stays that pet's profile.
  */
 export function followRoute(r: Route) {
-  switch (r.name) {
-    case 'pet':
-    case 'petEdit':
-    case 'petWeight':
-    case 'weightForm':
-    case 'history':
-    case 'historyForm':
-    case 'summary':
-    case 'diet':
-    case 'variantForm':
-    case 'supplementForm':
-      state.petId = r.id;
-      break;
-    case 'home':
-      state.petId = null;
-      break;
-  }
+  const pet = petOf(r);
+  if (pet) state.petId = pet;
+  else if (r.name === 'home') state.petId = null;
 }

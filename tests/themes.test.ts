@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP, diagonalBands, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, VARIANT_COLOURS, type AppTokens } from '../src/lib/themes';
+import { APP, diagonalBands, MARK_COLOURS, MODES, nextPalette, PALETTE_ORDER, PET_THEMES, themeCss, todayBg, VARIANT_COLOURS, type AppTokens } from '../src/lib/themes';
 import { VARIANT_COLOURS as SLOTS } from '../src/lib/schema';
 import { PREDEFINED_PETS } from '../src/lib/schema';
 
@@ -57,6 +57,17 @@ describe('diet variant colours', () => {
       for (const [i, c] of VARIANT_COLOURS[mode].entries()) {
         expect(contrast(c.ink, c.bg), `${mode} ${i}: label`).toBeGreaterThanOrEqual(TEXT);
         expect(contrast(c.bg, APP[mode].surface), `${mode} ${i}: against the card`).toBeGreaterThanOrEqual(1.2);
+      }
+    });
+});
+
+describe('status colours of lumps and wounds', () => {
+  for (const mode of MODES)
+    it(`stand out from every silhouette and keep their number readable, ${mode}`, () => {
+      const { ink, ...tones } = MARK_COLOURS[mode];
+      for (const [name, c] of Object.entries(tones)) {
+        expect(contrast(ink, c), `${mode} ${name}: number`).toBeGreaterThanOrEqual(TEXT);
+        expect(contrast(c, APP[mode].surface), `${mode} ${name}: text on a card`).toBeGreaterThanOrEqual(TEXT);
       }
     });
 });

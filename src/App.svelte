@@ -6,7 +6,14 @@
   import { currentRoute, petOf, pickerModeOf, startRouter } from './lib/router.svelte';
   import { contextPet, followRoute } from './lib/petContext.svelte';
   import { updateBarColor } from './lib/appearance.svelte';
+  import BodyMarkDetail from './screens/BodyMarkDetail.svelte';
+  import BodyMarkForm from './screens/BodyMarkForm.svelte';
+  import BodyMarkNoteForm from './screens/BodyMarkNoteForm.svelte';
   import Diet from './screens/Diet.svelte';
+  import EventForm from './screens/EventForm.svelte';
+  import Health from './screens/Health.svelte';
+  import HealthLogDetail from './screens/HealthLogDetail.svelte';
+  import HealthLogForm from './screens/HealthLogForm.svelte';
   import History from './screens/History.svelte';
   import HistoryForm from './screens/HistoryForm.svelte';
   import Home from './screens/Home.svelte';
@@ -70,6 +77,34 @@
   {:else if route.name === 'summary'}
     {#key route.id}
       <Summary id={route.id} />
+    {/key}
+  {:else if route.name === 'health'}
+    {#key route.id}
+      <Health id={route.id} />
+    {/key}
+  {:else if route.name === 'log'}
+    {#key route.logId}
+      <HealthLogDetail id={route.id} logId={route.logId} />
+    {/key}
+  {:else if route.name === 'logForm'}
+    {#key `${route.id}/${route.logId}`}
+      <HealthLogForm id={route.id} logId={route.logId} />
+    {/key}
+  {:else if route.name === 'eventForm'}
+    {#key `${route.id}/${route.logId}/${route.eventId}`}
+      <EventForm id={route.id} logId={route.logId} eventId={route.eventId} presetType={route.type} />
+    {/key}
+  {:else if route.name === 'mark'}
+    {#key route.markId}
+      <BodyMarkDetail id={route.id} markId={route.markId} />
+    {/key}
+  {:else if route.name === 'markForm'}
+    {#key `${route.id}/${route.markId}`}
+      <BodyMarkForm id={route.id} markId={route.markId} presetKind={route.kind} />
+    {/key}
+  {:else if route.name === 'noteForm'}
+    {#key `${route.markId}/${route.noteId}`}
+      <BodyMarkNoteForm id={route.id} markId={route.markId} noteId={route.noteId} />
     {/key}
   {:else if route.name === 'diet'}
     {#key route.id}

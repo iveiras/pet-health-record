@@ -58,6 +58,35 @@ describe('diet routes', () => {
   });
 });
 
+describe('health tracking routes', () => {
+  it('parses its screens and keeps them under the pet', () => {
+    expect(parse(href.health(ID))).toEqual({ name: 'health', id: ID });
+    expect(parse(href.logNew(ID))).toEqual({ name: 'logForm', id: ID, logId: null });
+    expect(parse(href.log(ID, 'l1'))).toEqual({ name: 'log', id: ID, logId: 'l1' });
+    expect(parse(href.logEdit(ID, 'l1'))).toEqual({ name: 'logForm', id: ID, logId: 'l1' });
+    expect(parse(href.eventNew(ID, null, 'urinary'))).toEqual({ name: 'eventForm', id: ID, logId: null, eventId: null, type: 'urinary' });
+    expect(parse(href.eventNew(ID, null) + '?type=nope')).toEqual({ name: 'eventForm', id: ID, logId: null, eventId: null, type: null });
+    expect(parse(href.eventNew(ID, 'l1'))).toEqual({ name: 'eventForm', id: ID, logId: 'l1', eventId: null, type: null });
+    expect(parse(href.eventEdit(ID, 'l1', 'e1'))).toEqual({ name: 'eventForm', id: ID, logId: 'l1', eventId: 'e1', type: null });
+    expect(parse(href.markNew(ID, 'wound'))).toEqual({ name: 'markForm', id: ID, markId: null, kind: 'wound' });
+    expect(parse(href.mark(ID, 'm1'))).toEqual({ name: 'mark', id: ID, markId: 'm1' });
+    expect(parse(href.markEdit(ID, 'm1'))).toMatchObject({ name: 'markForm', id: ID, markId: 'm1' });
+    expect(parse(href.noteNew(ID, 'm1'))).toEqual({ name: 'noteForm', id: ID, markId: 'm1', noteId: null });
+    expect(parse(href.noteEdit(ID, 'm1', 'n1'))).toEqual({ name: 'noteForm', id: ID, markId: 'm1', noteId: 'n1' });
+    const screens = [href.health(ID), href.log(ID, 'l1'), href.mark(ID, 'm1')];
+    const forms = [href.logNew(ID), href.logEdit(ID, 'l1'), href.eventNew(ID, 'l1'), href.markNew(ID, 'lump'), href.markEdit(ID, 'm1'), href.noteNew(ID, 'm1')];
+    for (const h of [...screens, ...forms]) {
+      expect(tabOf(r(h)), h).toBe('pet');
+      setContextPet(null);
+      followRoute(r(h)); // e.g. opened from the Overview
+      expect(contextPet(), h).toBe(ID);
+    }
+    for (const h of forms) expect(pickerModeOf(r(h)), h).toBe('disabled');
+    // Another pet has its own logs and marks: switching goes to its list.
+    for (const h of screens) expect([pickerModeOf(r(h)), sameSection(r(h), OTHER)], h).toEqual(['switch', href.health(OTHER)]);
+  });
+});
+
 describe('pet in context', () => {
   it('follows pet screens, survives every other screen and is cleared only by the Overview', () => {
     setContextPet(null);

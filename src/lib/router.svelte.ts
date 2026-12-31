@@ -2,6 +2,7 @@
  * Minimal hash router (#/path). Hash routes work on GitHub Pages and inside the
  * future APK without server configuration.
  */
+import { LOG_TYPES, type LogType, type MarkKind } from './schema';
 import { entering, leaving, loadPlaces } from './viewMemory';
 
 export type Route =
@@ -16,6 +17,14 @@ export type Route =
   | { name: 'history'; id: string }
   | { name: 'historyForm'; id: string; entryId: string | null }
   | { name: 'summary'; id: string }
+  | { name: 'health'; id: string }
+  | { name: 'log'; id: string; logId: string }
+  | { name: 'logForm'; id: string; logId: string | null }
+  /** Of a log, or (logId null) of the log of its type that is open, or a new one. */
+  | { name: 'eventForm'; id: string; logId: string | null; eventId: string | null; type: LogType | null }
+  | { name: 'mark'; id: string; markId: string }
+  | { name: 'markForm'; id: string; markId: string | null; kind: MarkKind }
+  | { name: 'noteForm'; id: string; markId: string; noteId: string | null }
   | { name: 'diet'; id: string; view: 'diet' | 'calendar' }
   /** `from`: a new variant that starts as a copy of that one (e.g. another flavour). */
   | { name: 'variantForm'; id: string; variantId: string | null; from: string | null }
@@ -44,6 +53,28 @@ export function parse(hash: string): Route {
         return { name: 'history', id };
       }
       if (parts[2] === 'summary') return { name: 'summary', id };
+      if (parts[2] === 'health') {
+        const q = new URLSearchParams(query);
+        const item = parts[4] === undefined ? null : decodeURIComponent(parts[4]);
+        const sub = parts[6] === undefined || parts[6] === 'new' ? null : decodeURIComponent(parts[6]);
+        if (parts[3] === 'event') {
+          const type = q.get('type') as LogType;
+          return { name: 'eventForm', id, logId: null, eventId: null, type: LOG_TYPES.includes(type) ? type : null };
+        }
+        if (parts[3] === 'log' && item) {
+          if (item === 'new') return { name: 'logForm', id, logId: null };
+          if (parts[5] === 'edit') return { name: 'logForm', id, logId: item };
+          if (parts[5] === 'event') return { name: 'eventForm', id, logId: item, eventId: sub, type: null };
+          return { name: 'log', id, logId: item };
+        }
+        if (parts[3] === 'mark' && item) {
+          if (item === 'new') return { name: 'markForm', id, markId: null, kind: q.get('kind') === 'wound' ? 'wound' : 'lump' };
+          if (parts[5] === 'edit') return { name: 'markForm', id, markId: item, kind: 'lump' };
+          if (parts[5] === 'note') return { name: 'noteForm', id, markId: item, noteId: sub };
+          return { name: 'mark', id, markId: item };
+        }
+        return { name: 'health', id };
+      }
       if (parts[2] === 'diet') {
         if (parts[3] === 'calendar') return { name: 'diet', id, view: 'calendar' };
         if (parts[3] === 'variant') {
@@ -103,6 +134,19 @@ export const href = {
   historyNew: (id: string) => `#/pet/${encodeURIComponent(id)}/history/new`,
   historyEdit: (id: string, entryId: string) => `#/pet/${encodeURIComponent(id)}/history/${encodeURIComponent(entryId)}`,
   summary: (id: string) => `#/pet/${encodeURIComponent(id)}/summary`,
+  health: (id: string) => `#/pet/${encodeURIComponent(id)}/health`,
+  logNew: (id: string) => `#/pet/${encodeURIComponent(id)}/health/log/new`,
+  log: (id: string, logId: string) => `#/pet/${encodeURIComponent(id)}/health/log/${encodeURIComponent(logId)}`,
+  logEdit: (id: string, logId: string) => `#/pet/${encodeURIComponent(id)}/health/log/${encodeURIComponent(logId)}/edit`,
+  /** A new event of a log, or of whatever log fits its type. */
+  eventNew: (id: string, logId: string | null, type?: LogType) =>
+    `#/pet/${encodeURIComponent(id)}/health/${logId ? `log/${encodeURIComponent(logId)}/` : ''}event/new${type ? `?type=${type}` : ''}`,
+  eventEdit: (id: string, logId: string, eventId: string) => `#/pet/${encodeURIComponent(id)}/health/log/${encodeURIComponent(logId)}/event/${encodeURIComponent(eventId)}`,
+  markNew: (id: string, kind: MarkKind) => `#/pet/${encodeURIComponent(id)}/health/mark/new?kind=${kind}`,
+  mark: (id: string, markId: string) => `#/pet/${encodeURIComponent(id)}/health/mark/${encodeURIComponent(markId)}`,
+  markEdit: (id: string, markId: string) => `#/pet/${encodeURIComponent(id)}/health/mark/${encodeURIComponent(markId)}/edit`,
+  noteNew: (id: string, markId: string) => `#/pet/${encodeURIComponent(id)}/health/mark/${encodeURIComponent(markId)}/note/new`,
+  noteEdit: (id: string, markId: string, noteId: string) => `#/pet/${encodeURIComponent(id)}/health/mark/${encodeURIComponent(markId)}/note/${encodeURIComponent(noteId)}`,
   diet: (id: string) => `#/pet/${encodeURIComponent(id)}/diet`,
   dietCalendar: (id: string) => `#/pet/${encodeURIComponent(id)}/diet/calendar`,
   variantNew: (id: string, from?: string) => `#/pet/${encodeURIComponent(id)}/diet/variant/new${from ? `?from=${encodeURIComponent(from)}` : ''}`,
@@ -136,6 +180,13 @@ export function tabOf(r: Route): Tab {
     case 'history':
     case 'historyForm':
     case 'summary':
+    case 'health':
+    case 'log':
+    case 'logForm':
+    case 'eventForm':
+    case 'mark':
+    case 'markForm':
+    case 'noteForm':
     case 'diet':
     case 'variantForm':
     case 'supplementForm':
@@ -172,6 +223,9 @@ export function pickerModeOf(r: Route): PickerMode {
     case 'petWeight':
     case 'history':
     case 'summary':
+    case 'health':
+    case 'log':
+    case 'mark':
     case 'diet':
       return 'switch';
     case 'reminders':
@@ -193,6 +247,8 @@ export const sameSection = (r: Route, id: string) =>
       ? href.history(id)
       : r.name === 'summary'
         ? href.summary(id)
+        : r.name === 'health' || r.name === 'log' || r.name === 'mark'
+        ? href.health(id)
         : r.name === 'diet'
           ? r.view === 'calendar'
             ? href.dietCalendar(id)

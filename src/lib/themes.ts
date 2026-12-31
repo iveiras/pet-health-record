@@ -117,6 +117,15 @@ export const VARIANT_COLOURS: Record<Mode, VariantColour[]> = {
 };
 
 /**
+ * Lumps and wounds by status: what needs attention, what is being watched, what is known to be harmless
+ * and what is over. Every use also shows the status in words, so colour is never the only cue.
+ */
+export const MARK_COLOURS = {
+  light: { alert: '#B42318', watch: '#B45309', calm: '#1B6E4A', done: '#5A645F', ink: '#FFFFFF' },
+  dark: { alert: '#F28B82', watch: '#F2B05E', calm: '#7FD1A5', done: '#A2ACA7', ink: '#121615' },
+} satisfies Record<Mode, Record<string, string>>;
+
+/**
  * Diagonal bands of the same area, one per colour, from the top left corner: two halves, three
  * thirds… The half pixel on each side of an edge keeps it smooth.
  */
@@ -176,7 +185,8 @@ export function themeCss(supportsLightDark = true): string {
   const app =
     (Object.keys(APP.light) as (keyof AppTokens)[]).map((k) => `--${kebab(k)}:${v(APP.light[k], APP.dark[k])};`).join('') +
     today({ light: APP.light.accent, dark: APP.dark.accent }) +
-    VARIANT_COLOURS.light.map((c, i) => `--variant-${i}-bg:${v(c.bg, VARIANT_COLOURS.dark[i].bg)};--variant-${i}-ink:${v(c.ink, VARIANT_COLOURS.dark[i].ink)};`).join('');
+    VARIANT_COLOURS.light.map((c, i) => `--variant-${i}-bg:${v(c.bg, VARIANT_COLOURS.dark[i].bg)};--variant-${i}-ink:${v(c.ink, VARIANT_COLOURS.dark[i].ink)};`).join('') +
+    (Object.keys(MARK_COLOURS.light) as (keyof typeof MARK_COLOURS.light)[]).map((k) => `--mark-${k}:${v(MARK_COLOURS.light[k], MARK_COLOURS.dark[k])};`).join('');
   const pets = Object.entries(PET_THEMES)
     .map(
       ([name, p]) =>
